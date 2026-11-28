@@ -1,3 +1,28 @@
+# LLeMbas TTY
+
+**A terminal that is also an agent.** LLeMbas TTY is a fork of
+[WezTerm](https://github.com/wezterm/wezterm) with LLeMbas built in. By default
+it is an ordinary terminal and nothing leaves the machine. When you ask, it
+can attach a LLeMbas session to a pane:
+
+- **Ask the model** from a key, without the line reaching your shell; the
+  answer shows in a side display.
+- **The model sees what is happening**: the commands you ran, their exit
+  status and the end of their output, and where you are — as you allow it.
+- **It can act in the terminal**: run a command in your pane, asked first.
+- **Autocomplete in the prompt**, as ghost text, with its own switch and model.
+- **Session bars and displays** — files, commands, changes and pictures — and
+  inline images.
+
+The agent is the [LLeMbas CLI](https://github.com/LLeMbas/LLeMbas-CLI),
+unchanged; the package installs it, with Neovim and the LLeMbas editor plugin.
+It logs in to your own LLeMbas server and uses that server's models.
+
+**State:** just forked; nothing above is built yet. Version in `VERSION`,
+changes in `CHANGELOG.md`. MIT, like WezTerm — see `LICENSE.md`.
+
+---
+
 # Wez's Terminal
 
 <img height="128" alt="WezTerm Icon" src="https://raw.githubusercontent.com/wezterm/wezterm/main/assets/icon/wezterm-icon.svg" align="left"> *A GPU-accelerated cross-platform terminal emulator and multiplexer written by <a href="https://github.com/wez">@wez</a> and implemented in <a href="https://www.rust-lang.org/">Rust</a>*
