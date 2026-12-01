@@ -851,6 +851,20 @@ function M.context_command(path)
   return '/terminal-context ' .. M.clean(path, false)
 end
 
+-- What is written into a LLeMbas pane to ask a question: the context line
+-- (when there is a file) and Enter, then the question as a bracketed paste
+-- and Enter. One string, so that it is one write and nothing can overtake
+-- anything: the terminal's own paste call is delivered later than a plain
+-- write, and Enter would arrive before the text. The question is
+-- M.question_text's result: no ESC is left in it to end the paste early.
+function M.ask_bytes(question, context_path)
+  local out = ''
+  if context_path then
+    out = M.context_command(context_path) .. '\r'
+  end
+  return out .. '\27[200~' .. M.question_text(question) .. '\27[201~\r'
+end
+
 ----------------------------------------------------------------------------
 -- The LLeMbas CLI
 

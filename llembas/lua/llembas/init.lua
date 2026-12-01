@@ -216,9 +216,8 @@ local function send_when_ready(pane, kind, text)
   global('pending_text')[key] = text
 end
 
-local function send_question(pane, question)
-  pane:send_paste(question)
-  pane:send_text '\r'
+local function send_question(pane, question, context_path)
+  pane:send_text(core.ask_bytes(question, context_path))
 end
 
 local function deliver_pending(pane)
@@ -418,10 +417,7 @@ local function ask(window, pane, line, explicit_screen)
 
   local target = session_pane_of_tab(pane)
   if target then
-    if path then
-      target:send_text(core.context_command(path) .. '\r')
-    end
-    send_question(target, question)
+    send_question(target, question, path)
     return
   end
 
