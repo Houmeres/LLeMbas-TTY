@@ -7,6 +7,9 @@ What changed in each release of LLeMbas TTY. WezTerm's own changes are in
 
 ### Added
 
+- Carries LLeMbas CLI 2.0.0-beta.18, the first with what the terminal needs from it (session
+  state for the bar, terminal context, the pane tools, a shell line completed).
+
 - Forked from WezTerm (`wezterm/wezterm`, `main` at `1026152aa`), with its full
   history, so that upstream can be merged in; `UPSTREAM` names the upstream
   commit last merged.
