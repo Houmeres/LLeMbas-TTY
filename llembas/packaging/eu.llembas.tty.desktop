@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=LLeMbas TTY
+Comment=A terminal with LLeMbas built in
+Keywords=shell;prompt;command;commandline;cmd;terminal;agent;
+Icon=eu.llembas.tty
+StartupWMClass=eu.llembas.tty
+TryExec=llembas-tty
+Exec=llembas-tty start --cwd .
+Type=Application
+Categories=System;TerminalEmulator;Utility;
+Terminal=false

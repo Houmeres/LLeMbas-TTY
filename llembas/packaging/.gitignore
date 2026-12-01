@@ -1,0 +1,3 @@
+# The verified LLeMbas CLI (scripts/fetch-cli.sh) and the packages built from it.
+/bin/
+/dist/

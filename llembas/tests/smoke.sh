@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Smoke test of built binaries, with no display: the identity (names, directories, variables),
+# the built-in LLeMbas layer, and the `cli` commands the LLeMbas CLI drives a pane with.
+#
+#   llembas/tests/smoke.sh <dir with llembas-tty, llembas-tty-mux-server>
+#
+# Starts a headless mux server in a scratch HOME, talks to it, and stops it. Nothing of the
+# person's own is read or written. CI runs it on what it has just built.
+set -uo pipefail
+BIN="$(cd "${1:?usage: smoke.sh <dir with the binaries>}" && pwd)"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+TTY="${SMOKE_TTY:-$BIN/llembas-tty}"
+MUX="${SMOKE_MUX:-$BIN/llembas-tty-mux-server}"
+# The names under test; SMOKE_PREFIX=WEZTERM runs the same steps against upstream's binaries.
+P="${SMOKE_PREFIX:-LLEMBAS_TTY}"
+APPDIR="${SMOKE_APPDIR:-llembas-tty}"
+
+work="$(mktemp -d)"
+pid=""
+failed=0
+# shellcheck disable=SC2317  # reached through the trap
+cleanup() {
+  if [ -n "$pid" ]; then kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; fi
+  rm -rf "${work:?}"
+}
+trap cleanup EXIT
+mkdir -p "$work/home" "$work/run" "$work/cfg"
+chmod 700 "$work/run"
+
+clean() { env -i PATH=/usr/bin:/bin HOME="$work/home" XDG_RUNTIME_DIR="$work/run" XDG_CONFIG_HOME="$work/cfg" "$@"; }
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1"; failed=1; }
+expect() { # name, text, pattern
+  if printf '%s' "$2" | grep -Eq -- "$3"; then ok "$1"; else bad "$1: wanted /$3/ in: $2"; fi
+}
+
+version="$(tr -d '[:space:]' < "$ROOT/VERSION")"
+if [ "$P" = LLEMBAS_TTY ]; then
+  expect "--version names us and our version" "$(clean "$TTY" --version)" "^llembas-tty ${version//./\\.} \(based on WezTerm .+\)$"
+  expect "mux server --version" "$(clean "$MUX" --version)" "^llembas-tty-mux-server ${version//./\\.}"
+fi
+
+# A WezTerm that started us must not be passed on, nor talked to.
+clean env WEZTERM_PANE=77 WEZTERM_UNIX_SOCKET="$work/run/not-ours" WEZTERM_CONFIG_FILE="$work/nope.lua" \
+  "$MUX" > "$work/server.txt" 2>&1 &
+pid=$!
+sock="$work/run/$APPDIR/sock"
+for _ in $(seq 40); do
+  [ -S "$sock" ] && break
+  kill -0 "$pid" 2>/dev/null || break
+  sleep 0.25
+done
+if [ -S "$sock" ]; then ok "the server listens in its own runtime directory ($APPDIR)"; else bad "no socket at $sock"; cat "$work/server.txt"; exit 1; fi
+
+cli() { clean "$TTY" cli --no-auto-start "$@"; }
+# shellcheck disable=SC2016  # the pane's shell expands these, not this one
+pane="$(cli spawn --new-window -- sh -c 'echo "id=[$'"$P"'_PANE] tty=[$LLEMBAS_TTY] exe=[$'"$P"'_EXECUTABLE] sock=[$'"$P"'_UNIX_SOCKET] term=[$TERM_PROGRAM] wez=[${WEZTERM_PANE-unset}/${WEZTERM_UNIX_SOCKET-unset}]"; exec cat')"
+expect "cli spawn gives a pane id" "$pane" '^[0-9]+$'
+sleep 1
+text="$(cli get-text --pane-id "$pane")"
+expect "the pane knows its own id" "$text" "id=\[$pane\]"
+expect "TERM_PROGRAM stays WezTerm" "$text" 'term=\[WezTerm\]'
+if [ "$P" = LLEMBAS_TTY ]; then
+  expect "LLEMBAS_TTY is our version" "$text" "tty=\[${version//./\\.}\]"
+  expect "LLEMBAS_TTY_EXECUTABLE is the launcher" "$text" "exe=\[$BIN/llembas-tty\]"
+  expect "the socket variable is ours" "$text" "sock=\[$sock\]"
+  expect "WezTerm's variables are not passed on" "$text" 'wez=\[unset/unset\]'
+fi
+
+# What the LLeMbas CLI's terminal tools do: type into a pane, read it back.
+printf 'typed by the cli\n' | cli send-text --pane-id "$pane" --no-paste
+sleep 0.5
+expect "send-text --no-paste arrives, get-text reads it" "$(cli get-text --pane-id "$pane")" 'typed by the cli'
+expect "cli list shows the pane" "$(cli list)" "(^|[^0-9])$pane([^0-9]|$)"
+
+kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; pid=""
+
+if [ "$P" = LLEMBAS_TTY ]; then
+  # The built-in configuration applied the layer: its keys are bound. And a person's own file
+  # in our own directory is the one read; --skip-config gives the plain terminal.
+  # (show-keys is the gui binary's; it needs its libraries but no display.)
+  if keys="$(clean "$TTY" show-keys --lua 2>"$work/keys-err.txt")"; then
+    expect "built-in configuration binds the ask key" "$keys" "llembas-ask"
+    plain="$(clean "$TTY" --skip-config show-keys --lua 2>/dev/null)"
+    if printf '%s' "$plain" | grep -q llembas-ask; then bad "--skip-config still has the layer"; else ok "--skip-config is the plain terminal"; fi
+    mkdir -p "$work/cfg/llembas-tty"
+    cat > "$work/cfg/llembas-tty/llembas-tty.lua" <<'LUA'
+local wezterm = require 'wezterm'
+local config = wezterm.config_builder()
+require('llembas').apply(config, { keys = { ask = { key = 'F9', mods = 'NONE' }, resume = false } })
+return config
+LUA
+    own="$(clean "$TTY" show-keys --lua 2>"$work/keys-err.txt")"
+    expect "a person's own file in our directory is read, and require 'llembas' works there" "$own" "F9"
+  else
+    bad "show-keys did not run: $(head -5 "$work/keys-err.txt")"
+  fi
+fi
+
+[ "$failed" -eq 0 ] && echo "smoke: all passed"
+exit "$failed"
