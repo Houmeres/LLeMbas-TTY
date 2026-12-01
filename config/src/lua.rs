@@ -227,7 +227,8 @@ pub fn make_lua_context(config_file: &Path) -> anyhow::Result<Lua> {
             array.insert(1, format!("{}/?/init.lua", path.display()));
         }
 
-        prefix_path(&mut path_array, &crate::HOME_DIR.join(".wezterm"));
+        // LLeMbas TTY: its own directory, never WezTerm's
+        prefix_path(&mut path_array, &crate::HOME_DIR.join(".llembas-tty"));
         for dir in crate::CONFIG_DIRS.iter() {
             prefix_path(&mut path_array, dir);
         }
@@ -384,6 +385,9 @@ end
     for func in SETUP_FUNCS.lock().unwrap().iter() {
         func(&lua).context("calling SETUP_FUNCS")?;
     }
+
+    // LLeMbas TTY: make the built-in layer available as `require 'llembas'`
+    crate::llembas::register(&lua).context("registering the llembas module")?;
 
     Ok(lua)
 }

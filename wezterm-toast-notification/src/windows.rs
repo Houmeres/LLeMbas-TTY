@@ -78,7 +78,8 @@ fn show_notif_impl(toast: TN) -> Result<(), Box<dyn std::error::Error>> {
     */
 
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(HSTRING::from(
-        "org.wezfurlong.wezterm",
+        // LLeMbas TTY: its own application id
+        "eu.llembas.tty",
     ))?;
 
     notifier.Show(&notif)?;

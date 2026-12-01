@@ -9,6 +9,12 @@ publish = false
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+# LLeMbas TTY: its own binary name, so that it installs beside WezTerm.
+# The package keeps upstream's name.
+[[bin]]
+name = "llembas-tty-gui"
+path = "src/main.rs"
+
 [features]
 default = ["vendored-fonts", "wayland"]
 wayland = ["window/wayland"]

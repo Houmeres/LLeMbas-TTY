@@ -105,9 +105,10 @@ async fn show_notif_impl(notif: ToastNotification) -> Result<(), Box<dyn std::er
     hints.insert("urgency", Value::U8(1 /* Normal */));
     let notification = proxy
         .notify(
-            "wezterm",
+            // LLeMbas TTY: its own application name and icon
+            "llembas-tty",
             0,
-            "org.wezfurlong.wezterm",
+            "eu.llembas.tty",
             &notif.title,
             &notif.message,
             if notif.url.is_some() {

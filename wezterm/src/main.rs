@@ -2,7 +2,8 @@ use anyhow::{anyhow, Context};
 use clap::builder::ValueParser;
 use clap::{Parser, ValueEnum, ValueHint};
 use clap_complete::{generate as generate_completion, shells, Generator as CompletionGenerator};
-use config::{wezterm_version, ConfigHandle};
+// LLeMbas TTY: its own version for --version
+use config::{llembas_tty_long_version, ConfigHandle};
 use mux::Mux;
 use std::ffi::OsString;
 use std::io::Read;
@@ -22,9 +23,11 @@ mod cli;
 //    let message = "; ❤ 😍🤢\n\x1b[91;mw00t\n\x1b[37;104;m bleet\x1b[0;m.";
 
 #[derive(Debug, Parser)]
+// LLeMbas TTY: its own name and version
 #[command(
-    about = "Wez's Terminal Emulator\nhttp://github.com/wezterm/wezterm",
-    version = wezterm_version()
+    name = "llembas-tty",
+    about = "LLeMbas TTY: a terminal with LLeMbas built in, based on Wez's Terminal Emulator\nhttp://github.com/wezterm/wezterm",
+    version = llembas_tty_long_version()
 )]
 pub struct Opt {
     /// Skip loading wezterm.lua
@@ -771,10 +774,11 @@ fn delegate_to_gui(saver: UmaskSaver) -> anyhow::Result<()> {
     // Restore the original umask
     drop(saver);
 
+    // LLeMbas TTY: its own binary names
     let exe_name = if cfg!(windows) {
-        "wezterm-gui.exe"
+        "llembas-tty-gui.exe"
     } else {
-        "wezterm-gui"
+        "llembas-tty-gui"
     };
 
     let exe = std::env::current_exe()?

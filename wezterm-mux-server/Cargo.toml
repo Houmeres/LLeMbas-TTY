@@ -8,6 +8,12 @@ publish = false
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+# LLeMbas TTY: its own binary name, so that it installs beside WezTerm.
+# The package keeps upstream's name.
+[[bin]]
+name = "llembas-tty-mux-server"
+path = "src/main.rs"
+
 [dependencies]
 anyhow.workspace = true
 async_ossl.workspace = true

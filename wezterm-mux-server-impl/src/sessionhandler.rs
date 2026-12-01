@@ -868,7 +868,8 @@ impl SessionHandler {
                             codec_vers: CODEC_VERSION,
                             version_string: config::wezterm_version().to_owned(),
                             executable_path,
-                            config_file_path: std::env::var_os("WEZTERM_CONFIG_FILE")
+                            // LLeMbas TTY: its own variable name
+                            config_file_path: std::env::var_os("LLEMBAS_TTY_CONFIG_FILE")
                                 .map(Into::into),
                         })))
                     }
