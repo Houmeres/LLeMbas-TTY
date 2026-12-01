@@ -9,4 +9,42 @@ What changed in each release of LLeMbas TTY. WezTerm's own changes are in
 
 - Forked from WezTerm (`wezterm/wezterm`, `main` at `1026152aa`), with its full
   history, so that upstream can be merged in; `UPSTREAM` names the upstream
-  commit last merged. Nothing changed in the terminal yet.
+  commit last merged.
+- **Its own identity**, so that it installs and runs beside WezTerm and shares
+  nothing with it: the commands `llembas-tty`, `llembas-tty-gui` and
+  `llembas-tty-mux-server`; the configuration in
+  `~/.config/llembas-tty/llembas-tty.lua` or `~/.llembas-tty.lua`; its own
+  data, cache and runtime directories; the window class and application id
+  `eu.llembas.tty`; its own desktop entry and icon. WezTerm's configuration
+  files and `WEZTERM_*` variables are neither read nor passed on, and neither
+  program connects to the other's panes.
+- Panes get `LLEMBAS_TTY` (the version), `LLEMBAS_TTY_PANE` and
+  `LLEMBAS_TTY_EXECUTABLE`; `TERM_PROGRAM` stays `WezTerm`, which programs
+  detect features by. `--version` shows our version and the WezTerm version it
+  is based on.
+- **The LLeMbas layer**, built into the binary as `require 'llembas'` and
+  applied by a built-in configuration when you have no file of your own:
+  - *Ask the model* (`Ctrl+Shift+A`): a one-line prompt; the question goes to
+    the tab's LLeMbas pane, or to a new one opened beside yours, together with
+    the last commands of your pane and the end of their output.
+  - *Ask about this screen*, *new session here* (`Ctrl+Shift+S`), *resume a
+    session* (`Ctrl+Shift+O`), *toggle side display* (`Ctrl+Shift+D`), *private
+    pane on/off* (`Ctrl+Shift+H`) and *log in*, all in the command palette too.
+  - A session bar with the model, mode, state and context of the LLeMbas pane
+    you are in, and a mark on a tab in which LLeMbas waits for you.
+  - Every key and every part can be changed or turned off in
+    `require('llembas').apply(config, { … })`.
+- **A plain terminal by default.** Nothing is started, read or sent until you
+  press one of those keys. A private pane, a password prompt and a pane on
+  another machine are never passed on; a full-screen program only when asked.
+- **Shell integration** for bash and zsh, active only inside LLeMbas TTY:
+  command and output marks (WezTerm's own script), and prompt autocomplete —
+  ghost text in zsh, a key in bash — off unless `autocomplete = true`.
+- **Packages**: a `.deb` and a tarball for Linux x86-64, built by CI, carrying
+  the LLeMbas CLI pinned in `llembas-cli.version` and verified against its
+  release key.
+
+### Changed
+
+- The check for updates is off by default: it asked GitHub about WezTerm's
+  releases, which are not this program's.
