@@ -1266,7 +1266,8 @@ for _, s in ipairs(M.SETTINGS) do
   M.SETTING[s.key] = s
 end
 
-M.WIDTH_MIN, M.WIDTH_MAX = 0.15, 0.8
+-- what the store takes for the display's width
+M.WIDTH_MIN, M.WIDTH_MAX = 0.2, 0.6
 
 -- A value of a setting as the layer keeps it, from what the store said or
 -- what the person picked; nil when it is not a value of that setting.

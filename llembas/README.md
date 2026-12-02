@@ -100,7 +100,7 @@ where each point is in the code (one function or constant each, in `lua/llembas/
 | exports `LLEMBAS_TTY` (version), `LLEMBAS_TTY_PANE`, `LLEMBAS_TTY_EXECUTABLE`, `LLEMBAS_TTY_STATUS_DIR` to every pane | Rust (identity), `apply` | types into a pane with `$LLEMBAS_TTY_EXECUTABLE cli send-text --pane-id N --no-paste`, reads it with `cli get-text` |
 | the shell integration writes the pane's status record at every prompt and when a command starts: `$LLEMBAS_TTY_STATUS_DIR/pane-<n>.status` and the user variable `llembas_tty_status`; the layer writes the file from the variable for a shell that could not (`via=uservar`) | `shell/llembas-tty.sh`, `parse_status`, `status_text`, `status_dir`, `status_dir_of` | waits for it after typing a command |
 | asks for the rest of a line: the line on standard input (then closed) of `lembas complete --shell <bash\|zsh\|fish> --cwd <dir> --timeout-ms <n> [--model <id>]`, with `LLEMBAS_TTY` set; `--cwd` is always given (the engine requires it): the pane's directory, else the home directory | `llembas_line::complete` (`args`, `run`, `decide`), `wezterm-gui/src/llembas/complete.rs` | prints only the rest; nothing means no suggestion; what it writes to standard error is the sentence shown by *autocomplete status* |
-| reads and writes what the person chose (contract 3, `terminal_settings`): `lembas terminal settings --cwd <dir> --json` → `{ effective = { <key> = <value> }, from = { <key> = "default" \| "global" \| "<directory>" }, directory = { path } \| null }`; `lembas terminal settings set (--global \| --cwd <dir>) <key>=<value>` (`default` removes it); `lembas terminal settings forget --cwd <dir>`. Keys: `ai`, `autocomplete`, `suggestions`, `highlight` (`true`/`false`), `mode`, `main_model`, `autocomplete_model`, `display_width` (a part of the pane, written `0.40`; percent is read too) | `SETTINGS`, `settings_args`, `settings_set_args`, `settings_forget_args`, `settings_entry`, `setting_value`, `setting_text` | keeps them, for the machine and by directory |
+| reads and writes what the person chose (contract 3, `terminal_settings`): `lembas terminal settings --cwd <dir> --json` → `{ effective = { <key> = <value> }, from = { <key> = "default" \| "global" \| "<directory>" }, directory = { path } \| null }`; `lembas terminal settings set (--global \| --cwd <dir>) <key>=<value>` (`default` removes it); `lembas terminal settings forget --cwd <dir>`. Keys: `ai`, `autocomplete`, `suggestions`, `highlight` (`true`/`false`), `mode`, `main_model`, `autocomplete_model`, `display_width` (a part of the pane, `0.2` to `0.6`, written `0.40`; percent is read too) | `SETTINGS`, `settings_args`, `settings_set_args`, `settings_forget_args`, `settings_entry`, `setting_value`, `setting_text` | keeps them, for the machine and by directory |
 | shows a hint while a command placed at the prompt waits for the person (contract 3, `terminal_placed`): `lembas_ask` = `placed <the command>` | `PLACED_KIND`, `parse_ask`, `messages.placed` | places the command without Enter and watches the status record: a new prompt with `ran=1` is "ran", one without is "dismissed" |
 
 The status directory is `<runtime directory>/llembas-tty/status-<process id of the terminal>`:
@@ -156,8 +156,13 @@ drawn only beside what the row shows or on the empty row below, and not at all o
 The engine places a command only at an empty prompt. The shell's hook cannot say how much is
 typed (it runs before the line is edited), so the status record carries no such field. What
 is typed is known at one place only: the terminal's screen, where the shell integration
-marks the input cells. The engine reads it there, as it reads everything of a pane:
-`cli get-text` of the cursor's row (with `cli list --format json` for the cursor).
+marks the input cells. The engine reads it there, as it reads everything of a pane
+(`cli get-text`): its rule for a prompt that ends in a prompt character. The engine's
+specification also names an *input mark* a terminal may write (`pane-<n>.input`, beside the
+status record). This terminal does not write one yet: what it knows of the input line it
+knows when the pane is painted — a frame behind the typing, and not at all for a pane that
+is not shown or an empty line (which has no input cell to find) — so a mark written from
+there could say "empty" when it is not. See *Later*.
 
 ## What the terminal draws on the input line
 
@@ -266,5 +271,12 @@ API the layer calls (`pane:get_semantic_zones`, `get_text_from_semantic_zone`,
 - **The shell's aliases and functions** are not known to the terminal, so a command that is
   one is not marked as existing (and `colors.unknown` is off by default for that reason). The
   shell integration could publish their names.
+- **The input mark** (the engine's `pane-<n>.input`: whether anything stands on the input line
+  at this prompt). To write it truthfully the terminal has to tell an empty input line from
+  one it cannot see: `llembas_line::zone` would say why it found no line (no input cell at a
+  prompt the status record vouches for is "empty"; too long, or a program in the pane, is
+  "unknown" — then no mark), the layer would hand the status record's `id` and `seq` to the
+  terminal's own part, and the mark would be written when the answer changes. It stays a
+  frame behind the typing.
 - **Context file version 2** (`blocks[].seq`, `host`): the terminal would keep the status
   record's `seq` with each command it saw.

@@ -1648,9 +1648,27 @@ test('settings: a choice is kept, here or everywhere', function()
   eq(l.is_on 'highlight', true, 'and the machine\'s apply again')
   w.emit('llembas-settings-pick', win, pane, 'forget')
   eq(spawned(w, 'terminal settings forget --cwd /home/u/other'), 1, 'nothing left to forget')
+  -- settings kept for a directory above this one apply here: a key joins them there,
+  -- and forgetting names that directory
+  JSON['S_SUB'] = {
+    effective = { mode = 'auto' },
+    from = { mode = '/home/u/other' },
+    directory = { path = '/home/u/other' },
+  }
+  r['terminal settings --cwd /home/u/other/src --json'] = { true, 'S_SUB' }
+  r['terminal settings set --cwd /home/u/other suggestions=false'] = { true, '' }
+  r['terminal settings forget --cwd /home/u/other'] = { true, '' }
+  local sub = fake.pane { id = 4, cwd = 'file:///home/u/other/src' }
+  fake.tab { sub }
+  win.active = sub
+  w.emit('llembas-suggestions', win, sub)
+  eq(spawned(w, 'terminal settings set --cwd /home/u/other suggestions=false'), 1, 'kept where the applying settings are')
+  w.emit('llembas-settings-pick', win, sub, 'forget')
+  eq(spawned(w, 'terminal settings forget --cwd /home/u/other'), 2, 'the entry itself is forgotten')
+  win.active = pane
   w.emit('llembas-settings-pick', win, pane, 'k:mode')
   w.emit('llembas-settings-pick', win, pane, nil)
-  eq(spawned(w, 'terminal settings forget --cwd /home/u/other'), 1, 'any other line does nothing')
+  eq(spawned(w, 'terminal settings forget --cwd /home/u/other'), 2, 'any other line does nothing')
   -- the store refuses: the choice holds for this run, and that is said
   w.emit('llembas-ai-everywhere', win, pane)
   eq(l.is_on 'ai', false, 'it holds')

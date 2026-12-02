@@ -630,14 +630,22 @@ local function remember(pane, key, value, level)
   end
   global('settings_now').awake = true
   local cwd = local_cwd(pane)
+  local dir = cwd
   if not level then
+    -- where the settings that apply here already are: that may be a
+    -- directory above this one, and the choice joins them there
     local e = cwd and global('settings_cache')[cwd]
-    level = (e and not e.failed and e.directory ~= '') and 'here' or 'everywhere'
+    if e and not e.failed and type(e.directory) == 'string' and e.directory:sub(1, 1) == '/' then
+      level = 'here'
+      dir = e.directory
+    else
+      level = 'everywhere'
+    end
   end
-  if level == 'here' and not cwd then
+  if level == 'here' and not dir then
     level = 'everywhere'
   end
-  local args = core.settings_set_args(cli, level, cwd, key, value)
+  local args = core.settings_set_args(cli, level, dir, key, value)
   local ok = args and wezterm.run_child_process(args)
   if not ok then
     choice['k_' .. key] = value
@@ -1323,7 +1331,8 @@ local function settings_picked(window, pane, id)
     say(window, pane, core.messages.nothing_to_forget)
     return
   end
-  wezterm.run_child_process(core.settings_forget_args(cli, cwd))
+  -- the entry itself, which may be kept for a directory above this one
+  wezterm.run_child_process(core.settings_forget_args(cli, e.directory))
   wezterm.GLOBAL.llembas_settings_cache = {}
   global('settings_now').n = 0
   follow(pane, true)
