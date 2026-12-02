@@ -9,8 +9,8 @@ The agent is the [LLeMbas CLI](https://github.com/LLeMbas/LLeMbas-CLI)
 (`lembas`), unchanged; the package carries a verified copy beside the terminal.
 It logs in to your own LLeMbas server and uses that server's models.
 
-**State: 1.0.0-beta.1, not released yet.** The terminal's side described here
-is written and tested without a terminal; the first builds come from CI. The
+**State: beta.** Built and packaged by CI for Linux x86-64 (a `.deb` and a
+tarball on the releases page); macOS and Windows are not packaged yet. The
 parts that need the LLeMbas CLI need one that knows about terminals
 (2.0.0-beta.18 or newer); with an older one the terminal says so in words.
 Version in `VERSION`, changes in `CHANGELOG.md`. MIT, like WezTerm — see
