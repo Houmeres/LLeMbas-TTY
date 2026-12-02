@@ -203,9 +203,10 @@ main() {
       say "To use LLeMbas, log in to your server once:  lembas login <address of your server>"
       say "(or the command palette entry \"LLeMbas: log in\")."
     fi
+    # shellcheck disable=SC2088,SC2016  # said to the person as they would type it
     case ":$PATH:" in
       *":$HOME/.local/bin:"*) ;;
-      *) [ ! -d "$HOME/.local/bin" ] || say "\$HOME/.local/bin is not on your PATH: the terminal finds both programs there anyway; for your shell add  export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
+      *) [ ! -d "$HOME/.local/bin" ] || say '~/.local/bin is not on your PATH: the terminal finds both programs there anyway; for your shell add  export PATH="$HOME/.local/bin:$PATH"' ;;
     esac
   fi
   pause
