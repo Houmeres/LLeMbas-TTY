@@ -1,4 +1,4 @@
--- LLeMbas TTY: the LLeMbas layer.
+-- LLeMbas TERM: the LLeMbas layer.
 --
 --   local wezterm = require 'wezterm'
 --   local config = wezterm.config_builder()
@@ -54,6 +54,8 @@ local EV = {
   ac_model_pick = 'llembas-autocomplete-model-pick',
   mode = 'llembas-mode',
   mode_pick = 'llembas-mode-pick',
+  mode_next = 'llembas-mode-next',
+  palette = 'llembas-palette',
   private = 'llembas-private',
   suggestions = 'llembas-suggestions',
   highlight = 'llembas-highlight',
@@ -93,6 +95,10 @@ for _, name in ipairs(LEVELLED) do
   end
 end
 M.events = EV
+-- A key of the layer whose chord LLeMbas IDE has too is bound to its event
+-- with this at the end: there it is decided whose the key is (hand_over).
+-- The command palette's entries emit the events themselves.
+local KEY_SUFFIX = '-key'
 
 ----------------------------------------------------------------------------
 -- State that outlives a configuration reload. wezterm.GLOBAL holds only
@@ -376,6 +382,21 @@ local function cli_has_display(window, pane, cli)
   local info, version = cli_info(cli)
   if info and core.cli_has(info, 'display') then
     return true
+  end
+  if core.cli_before_contract(info) then
+    -- an engine from before the terminal's new name: it does not know this terminal
+    tell(
+      window,
+      pane,
+      string.format(
+        core.messages.contract_old,
+        version ~= '' and version or '?',
+        info.contract,
+        core.CONTRACT,
+        key_name('cli', 'LLeMbas: open the CLI')
+      )
+    )
+    return false
   end
   if not info and core.cli_supports_terminal(version) == false then
     tell(window, pane, string.format(core.messages.cli_too_old, version, core.MIN_CLI_VERSION))
@@ -683,7 +704,7 @@ end
 
 -- Where the panes' status records of this run of the terminal are.
 local function status_dir()
-  local explicit = os.getenv 'LLEMBAS_TTY_STATUS_DIR'
+  local explicit = os.getenv 'LLEMBAS_TERM_STATUS_DIR'
   if type(explicit) == 'string' and explicit:sub(1, 1) == '/' then
     return explicit
   end
@@ -809,7 +830,7 @@ end
 -- The directory the context files live in: the terminal's own runtime
 -- directory (where its socket is), which only the person can read.
 local function runtime_dir()
-  local sock = os.getenv 'LLEMBAS_TTY_UNIX_SOCKET'
+  local sock = os.getenv 'LLEMBAS_TERM_UNIX_SOCKET'
   if sock and sock ~= '' then
     local dir = sock:match('^(.*)[/\\][^/\\]+$')
     if dir and dir ~= '' then
@@ -818,9 +839,9 @@ local function runtime_dir()
   end
   local xdg = os.getenv 'XDG_RUNTIME_DIR'
   if xdg and xdg ~= '' then
-    return xdg .. '/llembas-tty'
+    return xdg .. '/llembas-term'
   end
-  return wezterm.home_dir .. '/.local/share/llembas-tty'
+  return wezterm.home_dir .. '/.local/share/llembas-term'
 end
 
 local function random_hex()
@@ -1027,11 +1048,16 @@ local function ask(window, pane, line, explicit_screen)
 end
 
 -- The model and mode a question would be answered with, for the ask line.
-local function ask_prefix(pane, screen)
+-- `chosen`: a model or mode picked this moment, which a running display has
+-- not said of itself yet.
+local function ask_prefix(pane, screen, chosen)
   local model, mode
   local _, session = display_of(pane)
   if session then
     model, mode = session.model, session.mode
+  end
+  if chosen then
+    model, mode = chosen.model or model, chosen.mode or mode
   end
   if not model then
     model = M.value 'main_model'
@@ -1054,6 +1080,10 @@ local function ask_key(event, description, screen)
     end
     local n = native()
     if n and n.ask_line then
+      -- what this ask line is about, for a model or mode chosen while it is there
+      local key = pane_key(pane:pane_id())
+      global('ask_screen')[key] = screen == true
+      global('ask_mode')[key] = ''
       local ok = pcall(n.ask_line, window, pane, { prefix = ask_prefix(pane, screen), event = event })
       if ok then
         return
@@ -1068,6 +1098,27 @@ local function ask_key(event, description, screen)
       pane
     )
   end
+end
+
+-- Is the line of this pane the ask line now? Only the terminal's own part knows.
+local function asking(pane)
+  local n = native()
+  if not (n and n.ask_active and n.ask_prefix) then
+    return false
+  end
+  local ok, active = pcall(n.ask_active, pane:pane_id())
+  return ok and active == true
+end
+
+-- A model or mode was chosen while the ask line is there: what stands before
+-- the question says so at once. Returns true when it was an ask line.
+local function refresh_ask(window, pane, chosen)
+  if not asking(pane) then
+    return false
+  end
+  local screen = global('ask_screen')[pane_key(pane:pane_id())] == true
+  pcall(native().ask_prefix, window, pane, ask_prefix(pane, screen, chosen))
+  return true
 end
 
 ----------------------------------------------------------------------------
@@ -1222,6 +1273,10 @@ local function model_picked(which, level)
         end
       end
     end
+    -- on the ask line the line itself says it: the model stands before the question
+    if which == 'main' and refresh_ask(window, pane, { model = id }) then
+      return
+    end
     say(window, pane, string.format(core.messages.model_set, id) .. kept)
   end
 end
@@ -1272,8 +1327,34 @@ local function mode_picked(level)
     if display and session then
       display:send_text(core.display_line('mode', id))
     end
+    global('ask_mode')[pane_key(pane:pane_id())] = id
+    if refresh_ask(window, pane, { mode = id }) then
+      return
+    end
     say(window, pane, string.format(core.messages.mode_set, id) .. kept)
   end
+end
+
+-- The mode key. On the ask line: the other mode, at once - it stands before
+-- the question, the question about to be sent is answered in it, a running
+-- display is told, and it is remembered as a mode picked from the list is
+-- (for this directory where it has settings of its own, else for the
+-- machine). Returns false when the pane's line is not the ask line: then the
+-- key is not ours.
+local function mode_next(window, pane)
+  if not asking(pane) or not M.is_on 'ai' then
+    return false
+  end
+  global('settings_now').awake = true
+  follow(pane)
+  local key = pane_key(pane:pane_id())
+  local now = global('ask_mode')[key]
+  if not core.MODES[now] then
+    local _, session = display_of(pane)
+    now = session and core.MODES[session.mode] and session.mode or wanted_mode()
+  end
+  mode_picked(nil)(window, pane, now == 'auto' and 'manual' or 'auto')
+  return true
 end
 
 -- The display's part of the pane it opens beside.
@@ -1376,6 +1457,11 @@ local function autocomplete_status(window, pane)
   lines[#lines + 1] = core.setting_line('autocomplete', on, on_from, on_path)
   if M.is_private(pane:pane_id()) then
     lines[#lines + 1] = 'This pane is private: nothing of it is sent.'
+  end
+  local engine = M.find_cli()
+  local engine_info = engine and cli_info(engine)
+  if core.cli_before_contract(engine_info) then
+    lines[#lines + 1] = string.format(core.messages.contract_old_short, engine_info.contract, core.CONTRACT)
   end
   lines[#lines + 1] = 'It needs the shell integration (it marks the line you type), the cursor at the end of the line,'
   lines[#lines + 1] = 'three characters or more, and no suggestion from your own history for that line.'
@@ -1530,6 +1616,11 @@ local function status_changed(window, pane, value)
   end
   -- where this shell stands, for a hint that belongs to one prompt
   global('status_at')[pane_key(pane:pane_id())] = string.format('%s:%d:%s', rec.id, rec.seq, rec.state)
+  if rec.state == 'prompt' then
+    -- a shell at its prompt is the program in front: an editor that went
+    -- without saying so (it was killed) no longer has the pane's keys
+    global('ide_gone')[pane_key(pane:pane_id())] = true
+  end
   -- and for the terminal's own part, which writes the pane's input mark
   -- beside the status record. Only with AI on: its one reader is LLeMbas.
   local n0 = native()
@@ -1662,6 +1753,10 @@ end
 -- The session bar and the tab mark
 
 local function update_status(window, pane)
+  if M.old_config and not global('told').old_config then
+    global('told').old_config = true
+    say(window, pane, string.format(core.messages.old_config, M.old_config, core.new_config_path(M.old_config)))
+  end
   -- the active pane, or its directory, may have changed: its settings apply,
   -- and what stands in it is what its display says
   follow(pane)
@@ -1694,6 +1789,50 @@ local function format_tab_title(tab, _, _, config, _, max_width)
     zero_based = config.tab_and_split_indices_are_zero_based
   end)
   return core.tab_title(tab, { max_width = max_width, show_index = show_index, zero_based = zero_based })
+end
+
+----------------------------------------------------------------------------
+-- Keys that LLeMbas IDE has too
+
+-- Is LLeMbas IDE the program in front of this pane? By its own word only (the
+-- user variable it sets when it starts and empties when it leaves), never by
+-- the name of a process; and not once the pane's shell has shown a prompt
+-- since.
+function M.ide_pane(pane)
+  if not opts.ide_keys or not pane then
+    return false
+  end
+  local ok, vars = pcall(function()
+    return pane:get_user_vars()
+  end)
+  if not ok or not core.ide_in_front(vars) then
+    return false
+  end
+  return global('ide_gone')[pane_key(pane:pane_id())] ~= true
+end
+
+-- The key is LLeMbas IDE's when it is in front: it is sent on to the pane, as
+-- the bytes a program that reads the keyboard protocol knows the chord by,
+-- and the terminal does nothing of its own. Returns true when it was sent.
+local function hand_over(pane, k)
+  if type(k) ~= 'table' or not M.ide_pane(pane) then
+    return false
+  end
+  local bytes = core.ide_key_bytes(k.key, k.mods)
+  if not bytes then
+    return false
+  end
+  pane:send_text(bytes)
+  return true
+end
+
+-- An action of the terminal itself, from { name, argument }: one that takes
+-- nothing is given by its name alone.
+local function terminal_action(default)
+  if default[2] == nil then
+    return act[default[1]]
+  end
+  return act[default[1]](default[2])
 end
 
 local PALETTE = {
@@ -1752,12 +1891,14 @@ local function register_events()
 
   -- Every key and palette entry of LLeMbas goes through this: from the first
   -- of them on, the settings the person chose are read and followed.
+  local run = {}
   local function on(event, handler)
-    wezterm.on(event, function(window, pane, ...)
+    run[event] = function(window, pane, ...)
       global('settings_now').awake = true
       follow(pane)
       return handler(window, pane, ...)
-    end)
+    end
+    wezterm.on(event, run[event])
   end
   -- An event, and the same kept for this directory or for this machine.
   local function on_levels(name, make)
@@ -1820,6 +1961,51 @@ local function register_events()
   on(EV.setup, setup)
   wezterm.on(EV.dismiss, function() end)
 
+  -- The mode key: ours on the ask line only. Anywhere else it is what the
+  -- terminal had on that chord (the next tab), and nothing of LLeMbas wakes.
+  run[EV.mode_next] = function(window, pane)
+    if mode_next(window, pane) then
+      return
+    end
+    local k = opts.keys.mode_next
+    local default = k and core.IDE_TERMINAL_KEYS[core.chord(k.key, k.mods) or '']
+    if default then
+      window:perform_action(terminal_action(default), pane)
+    end
+  end
+  wezterm.on(EV.mode_next, run[EV.mode_next])
+  -- The terminal's own command palette, on a chord that is never handed on.
+  run[EV.palette] = function(window, pane)
+    window:perform_action(act.ActivateCommandPalette, pane)
+  end
+  wezterm.on(EV.palette, run[EV.palette])
+
+  -- A key whose chord LLeMbas IDE has too: the IDE's while it is in front of
+  -- the pane, else the layer's own event. (The ask line is never LLeMbas
+  -- IDE's: the mode key there stays ours.)
+  for _, name in ipairs(M.KEYS) do
+    wezterm.on(EV[name] .. KEY_SUFFIX, function(window, pane)
+      if not (name == 'mode_next' and asking(pane)) and hand_over(pane, opts.keys[name]) then
+        return
+      end
+      local handler = run[EV[name]]
+      if handler then
+        return handler(window, pane)
+      end
+    end)
+  end
+  -- A chord of the family that only the terminal itself has (its command
+  -- palette): the IDE's while it is in front, else what the terminal does.
+  for chord, default in pairs(core.IDE_TERMINAL_KEYS) do
+    wezterm.on(core.pass_event(chord), function(window, pane)
+      local mods, key = chord:match('^(.*)%+([^+]+)$')
+      if hand_over(pane, { key = key, mods = mods }) then
+        return
+      end
+      window:perform_action(terminal_action(default), pane)
+    end)
+  end
+
   wezterm.on('user-var-changed', function(window, pane, name, value)
     if name == 'lembas_state' or name == 'lembas_ask' then
       if name == 'lembas_state' and value == 'idle' then
@@ -1833,6 +2019,9 @@ local function register_events()
       end
     elseif name == core.STATUS_VAR then
       status_changed(window, pane, value)
+    elseif name == core.IDE_VAR then
+      -- the editor spoke: it is in front (or has left) by its own word again
+      global('ide_gone')[pane_key(pane:pane_id())] = false
     end
   end)
 
@@ -1858,10 +2047,14 @@ local KEYS = {
   'new',
   'display',
   'model',
+  'ac_model',
   'mode',
+  'mode_next',
   'private',
   'ide',
+  'palette',
 }
+M.KEYS = KEYS
 
 -- apply(config, options): add the layer to a configuration. Returns config.
 function M.apply(config, options)
@@ -1876,21 +2069,60 @@ function M.apply(config, options)
   end
 
   local keys = config.keys or {}
+  local taken = {}
   for _, name in ipairs(KEYS) do
     local k = opts.keys[name]
     if k then
-      keys[#keys + 1] = { key = k.key, mods = k.mods, action = act.EmitEvent(EV[name]) }
+      local event = EV[name]
+      -- a chord LLeMbas IDE has too goes through the event that decides whose
+      -- the key is; so does the mode key, which is ours on the ask line only
+      if (opts.ide_keys and core.is_ide_chord(k.key, k.mods)) or name == 'mode_next' then
+        event = event .. KEY_SUFFIX
+      end
+      keys[#keys + 1] = { key = k.key, mods = k.mods, action = act.EmitEvent(event) }
+      taken[core.chord(k.key, k.mods) or ''] = true
+    end
+  end
+  if opts.ide_keys then
+    -- chords of the family that the terminal itself acts on and no key of the
+    -- layer has: bound so that they, too, go to LLeMbas IDE while it is in front
+    local chords = {}
+    for chord in pairs(core.IDE_TERMINAL_KEYS) do
+      chords[#chords + 1] = chord
+    end
+    table.sort(chords)
+    for _, chord in ipairs(chords) do
+      if not taken[chord] then
+        local mods, key = chord:match('^(.*)%+([^+]+)$')
+        if #key > 1 then
+          key = key:sub(1, 1) .. key:sub(2):lower()
+        end
+        keys[#keys + 1] = { key = key, mods = mods, action = act.EmitEvent(core.pass_event(chord)) }
+      end
     end
   end
   config.keys = keys
 
+  -- A program that asks for the kitty keyboard protocol gets it, unless the
+  -- person's own configuration has said either way.
+  if opts.kitty_keyboard and config.enable_kitty_keyboard == nil then
+    config.enable_kitty_keyboard = true
+  end
+
+  -- A configuration file still under the terminal's earlier name: said once.
+  local file = wezterm.config_file
+  if core.is_old_config(file) then
+    M.old_config = file
+    wezterm.log_warn('LLeMbas: ' .. string.format(core.messages.old_config, file, core.new_config_path(file)))
+  end
+
   if opts.autocomplete == 'shell' and opts.ai then
     -- The shipped shell integration completes the prompt only when it sees this.
     local env = config.set_environment_variables or {}
-    env.LLEMBAS_TTY_AUTOCOMPLETE = '1'
+    env.LLEMBAS_TERM_AUTOCOMPLETE = '1'
     local cli = M.find_cli()
     if cli then
-      env.LLEMBAS_TTY_CLI = cli
+      env.LLEMBAS_TERM_CLI = cli
     end
     config.set_environment_variables = env
   end
@@ -1900,8 +2132,8 @@ function M.apply(config, options)
   local dir = status_dir()
   if dir then
     local env = config.set_environment_variables or {}
-    if env.LLEMBAS_TTY_STATUS_DIR == nil then
-      env.LLEMBAS_TTY_STATUS_DIR = dir
+    if env.LLEMBAS_TERM_STATUS_DIR == nil then
+      env.LLEMBAS_TERM_STATUS_DIR = dir
     end
     config.set_environment_variables = env
   end

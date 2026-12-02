@@ -1,7 +1,103 @@
 # Changelog
 
-What changed in each release of LLeMbas TTY. WezTerm's own changes are in
-`docs/changelog.md`, as upstream keeps them.
+What changed in each release of LLeMbas TERM (called LLeMbas TTY up to 1.0.0-beta.5; the
+entries of those releases say what was true then, old names included). WezTerm's own
+changes are in `docs/changelog.md`, as upstream keeps them.
+
+## Unreleased
+
+### Renamed: LLeMbas TTY is now LLeMbas TERM
+
+Everything that carried the old name carries the new one. **If you are upgrading, do these
+in order:**
+
+1. **Update the LLeMbas CLI first** — `lembas update`. The terminal needs a CLI that knows
+   it by its new name (the CLI's *terminal contract 4*). With an older CLI the terminal
+   says so in words and nothing of LLeMbas works in it but the key that opens the CLI
+   itself in a tab.
+2. **Install the new package** — `sudo apt install ./llembas-term_<version>_amd64.deb`. It
+   replaces `llembas-tty`: that package is removed in the same step (the new one declares
+   `Replaces`, `Conflicts` and `Provides: llembas-tty`). From the tarball, unpack the new one
+   and remove the old directory yourself.
+3. **Change one line in `~/.zshrc`** (or `~/.bashrc`), if you had added the shell
+   integration's line. The old line sources a file that no longer exists, behind a variable
+   that is no longer set, so it silently does nothing — and in zsh there are then no
+   suggestions, colours or status records. The new line:
+
+   ```sh
+   [ -n "$LLEMBAS_TERM" ] && . /usr/share/llembas-term/shell/llembas-term.sh
+   ```
+
+   `llembas-term-setup` prints it when it finds the old one (it does not edit your files).
+
+What is renamed:
+
+- **Commands:** `llembas-term`, `llembas-term-gui`, `llembas-term-mux-server`,
+  `llembas-term-setup` (were `llembas-tty…`).
+- **Package and files:** `llembas-term`; `llembas-term_<version>_<arch>.deb`,
+  `llembas-term-<version>-linux-<arch>.tar.xz`; `/usr/lib/llembas-term/`,
+  `/usr/share/llembas-term/`, `/etc/profile.d/llembas-term.sh`.
+- **Application id and window class:** `eu.llembas.term` (desktop file, icon, appdata, X11
+  class, Wayland app id, notifications). A launcher you pinned has to be pinned again.
+- **Directories:** `llembas-term` for the configuration (`~/.config/llembas-term/llembas-term.lua`,
+  or `~/.llembas-term.lua`), data, cache and the runtime directory.
+- **What a pane sees:** `LLEMBAS_TERM` (the version), `LLEMBAS_TERM_PANE`,
+  `LLEMBAS_TERM_EXECUTABLE`, `LLEMBAS_TERM_EXECUTABLE_DIR`, `LLEMBAS_TERM_STATUS_DIR`,
+  `LLEMBAS_TERM_UNIX_SOCKET`, `LLEMBAS_TERM_CONFIG_FILE`, `LLEMBAS_TERM_CONFIG_DIR`,
+  `LLEMBAS_TERM_AUTOCOMPLETE`, `LLEMBAS_TERM_CLI`. No `LLEMBAS_TTY…` is set any more, and one
+  inherited from an old terminal that started this one is dropped.
+- **Between the terminal and the engine:** the status directory
+  `<runtime directory>/llembas-term/status-<pid>/`, the status record's first line
+  `llembas-term-status=1`, the input mark's `llembas-term-input=1`, and the user variable
+  `llembas_term_status`.
+- **The shell integration:** `llembas-term.sh` (and `LLEMBAS_TERM_SKIP_STATUS`).
+- Not renamed: `require 'llembas'` in your configuration file, and `lembas` itself.
+
+What is carried over, once, at the first start of the renamed terminal:
+
+- **The terminal's own command history and the mark that you chose settings through the
+  terminal** (`command-history`, `settings-chosen`) are copied from
+  `~/.local/share/llembas-tty/` into `~/.local/share/llembas-term/`, when the new directory
+  does not exist yet. The old files stay where they are, nothing that exists in the new
+  place is written over, and the terminal's log says what was copied.
+- **Your configuration file is read where it is.** While there is no file of the new name,
+  `~/.config/llembas-tty/llembas-tty.lua` (or `~/.llembas-tty.lua`) is read, with the modules
+  beside it, and the terminal tells you once per start to move it. It is not moved or copied
+  for you.
+- Your settings (model, mode, switches, by directory) are kept by the CLI and need nothing.
+- Not carried over: recently used palette entries and emoji. The old package's
+  `/etc/profile.d/llembas-tty.sh` stays until `sudo apt purge llembas-tty`, and does nothing.
+
+### Added
+
+- **`Ctrl+Tab` on the ask line switches the mode**, manual ↔ auto. What stands before your
+  question says so at once, the question you are about to send is answered in it, a running
+  display is told, and the choice is remembered like a mode picked from the list (for this
+  directory where it has settings of its own, else for the machine). Anywhere but the ask
+  line `Ctrl+Tab` is the next tab, as before.
+- **`Ctrl+Shift+M` opens the list of chat models, `Ctrl+Alt+M` the list of autocomplete
+  models** — the lists behind the palette entries, as keys. Neither chord did anything
+  before. Both work from the ask line: the list opens over it, and when it closes the ask
+  line is still there with your text and, for the chat model, with the model you chose.
+- **The keys LLeMbas IDE has too go to it while it is in front.** `Ctrl+Shift+A`, `Ctrl+Tab`,
+  `Ctrl+Shift+M`, `Ctrl+Alt+M`, `Ctrl+Alt+A`, `Ctrl+Shift+I`, `Ctrl+Shift+G`, `Ctrl+Shift+Y`,
+  `Ctrl+Shift+J`, `Ctrl+Alt+Shift+Y`, `Ctrl+Shift+E`, `Ctrl+Shift+D`, `Ctrl+Shift+P`,
+  `Alt+Left`, `Alt+Right`: in a pane where LLeMbas IDE runs (it says so itself, with the
+  pane's user variable `llembas_ide`), the terminal does not act on them and sends them on,
+  told apart from their plain cousins. The terminal's other keys work there as everywhere;
+  its command palette is also on `Ctrl+Shift+Alt+P`, which is never handed on.
+  `ide_keys = false` keeps every key with the terminal.
+- **The kitty keyboard protocol for programs that ask for it** (`enable_kitty_keyboard`, set
+  by the built-in configuration and by `apply` unless your own file sets it;
+  `kitty_keyboard = false` leaves it off). A program that does not ask gets its keys exactly
+  as before.
+
+### Changed
+
+- **The terminal needs the engine's terminal contract 4.** A CLI from before it is not used
+  as the display, for the lists of models or for remembering settings; the terminal names
+  the CLI's version and contract and says `lembas update`. *LLeMbas: autocomplete status*
+  says the same.
 
 ## 1.0.0-beta.5 — 2026-12-02
 

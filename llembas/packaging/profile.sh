@@ -1,6 +1,6 @@
 # shellcheck shell=sh
-# LLeMbas TTY: installed as /etc/profile.d/llembas-tty.sh. Does nothing outside LLeMbas TTY.
-if [ -n "${LLEMBAS_TTY-}" ] && [ -r /usr/share/llembas-tty/shell/llembas-tty.sh ]; then
+# LLeMbas TERM: installed as /etc/profile.d/llembas-term.sh. Does nothing outside LLeMbas TERM.
+if [ -n "${LLEMBAS_TERM-}" ] && [ -r /usr/share/llembas-term/shell/llembas-term.sh ]; then
   # shellcheck source=/dev/null
-  . /usr/share/llembas-tty/shell/llembas-tty.sh
+  . /usr/share/llembas-term/shell/llembas-term.sh
 fi

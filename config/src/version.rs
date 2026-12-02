@@ -14,23 +14,23 @@ pub fn wezterm_version() -> &'static str {
         .unwrap_or(&"someone forgot to call assign_version_info")
 }
 
-/// LLeMbas TTY: this program's own version, from the `VERSION` file at
+/// LLeMbas TERM: this program's own version, from the `VERSION` file at
 /// the top of the repository at build time. `wezterm_version` stays
 /// WezTerm's: programs and scripts compare it to detect features.
-pub fn llembas_tty_version() -> &'static str {
+pub fn llembas_term_version() -> &'static str {
     include_str!("../../VERSION").trim()
 }
 
-/// LLeMbas TTY: what `--version` shows: our version and the WezTerm
+/// LLeMbas TERM: what `--version` shows: our version and the WezTerm
 /// version that it is based on.
-pub fn llembas_tty_long_version() -> &'static str {
+pub fn llembas_term_long_version() -> &'static str {
     static LONG: OnceLock<String> = OnceLock::new();
     match VERSION.get() {
         // Not assigned yet (the gui parses its arguments before it is):
         // our own version alone.
-        None => llembas_tty_version(),
+        None => llembas_term_version(),
         Some(wezterm) => LONG
-            .get_or_init(|| format!("{} (based on WezTerm {})", llembas_tty_version(), wezterm))
+            .get_or_init(|| format!("{} (based on WezTerm {})", llembas_term_version(), wezterm))
             .as_str(),
     }
 }

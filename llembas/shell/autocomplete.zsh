@@ -1,22 +1,22 @@
-# LLeMbas TTY: prompt autocomplete for zsh, as ghost text.
+# LLeMbas TERM: prompt autocomplete for zsh, as ghost text.
 #
 # While you type, the rest of the line is asked from LLeMbas
 # (`lembas complete --shell zsh`, the line so far on stdin) and shown dimmed
 # after the cursor. Right arrow or End takes it; any other key drops it.
 # Nothing runs: you still press Enter yourself.
 #
-# Active only inside LLeMbas TTY. Loaded by llembas-tty.sh when autocomplete is
-# on (LLEMBAS_TTY_AUTOCOMPLETE=1), or source this file yourself.
+# Active only inside LLeMbas TERM. Loaded by llembas-term.sh when autocomplete is
+# on (LLEMBAS_TERM_AUTOCOMPLETE=1), or source this file yourself.
 #
 # Nothing is sent: for an empty line, for a line that starts with a space, for
 # a line of several lines, when the cursor is not at the end, or before you
-# have paused typing (LLEMBAS_TTY_AUTOCOMPLETE_DELAY, hundredths of a second,
+# have paused typing (LLEMBAS_TERM_AUTOCOMPLETE_DELAY, hundredths of a second,
 # default 35). A request still running when you type again is stopped.
 #
 # The request runs beside the line editor (a process substitution watched
 # with `zle -F`), so typing never waits for it.
 
-[[ -n ${LLEMBAS_TTY-} && -n ${ZSH_VERSION-} && -o interactive ]] || return 0
+[[ -n ${LLEMBAS_TERM-} && -n ${ZSH_VERSION-} && -o interactive ]] || return 0
 (( ${+__llembas_ac_loaded} )) && return 0
 typeset -g __llembas_ac_loaded=1
 
@@ -53,13 +53,13 @@ __llembas_ac_clear() {
 __llembas_ac_request() {
   __llembas_ac_stop
   [[ -z $__llembas_ac_off ]] || return 0
-  local line=$BUFFER cli=${LLEMBAS_TTY_CLI:-lembas}
+  local line=$BUFFER cli=${LLEMBAS_TERM_CLI:-lembas}
   [[ -n $line && $line != ' '* && $line != *$'\n'* ]] || return 0
   (( CURSOR == ${#line} && ${#line} <= 2000 )) || return 0
   (( ${+commands[$cli]} )) || [[ -x $cli ]] || return 0
 
   __llembas_ac_for=$line
-  local delay=${LLEMBAS_TTY_AUTOCOMPLETE_DELAY:-35} dir=$PWD
+  local delay=${LLEMBAS_TERM_AUTOCOMPLETE_DELAY:-35} dir=$PWD
   exec {__llembas_ac_fd}< <(
     # our process id first, so that the request can be stopped
     print -r -- $sysparams[pid]
@@ -97,7 +97,7 @@ __llembas_ac_show() {
 
   __llembas_ac_text=$rest
   POSTDISPLAY=$rest
-  __llembas_ac_hl="${#BUFFER} $(( ${#BUFFER} + ${#POSTDISPLAY} )) ${LLEMBAS_TTY_AUTOCOMPLETE_STYLE:-fg=8}"
+  __llembas_ac_hl="${#BUFFER} $(( ${#BUFFER} + ${#POSTDISPLAY} )) ${LLEMBAS_TERM_AUTOCOMPLETE_STYLE:-fg=8}"
   region_highlight+=("$__llembas_ac_hl")
   zle -R
 }
@@ -137,12 +137,12 @@ __llembas_ac_end_of_line() {
 }
 
 # zsh-autosuggestions draws in the same place. With it loaded, ours stays off
-# unless asked for by name (LLEMBAS_TTY_AUTOCOMPLETE_FORCE=1).
+# unless asked for by name (LLEMBAS_TERM_AUTOCOMPLETE_FORCE=1).
 __llembas_ac_check() {
   add-zsh-hook -d precmd __llembas_ac_check
-  if (( ${+functions[_zsh_autosuggest_start]} )) && [[ ${LLEMBAS_TTY_AUTOCOMPLETE_FORCE-} != 1 ]]; then
+  if (( ${+functions[_zsh_autosuggest_start]} )) && [[ ${LLEMBAS_TERM_AUTOCOMPLETE_FORCE-} != 1 ]]; then
     __llembas_ac_off=1
-    print -u2 -r -- "llembas-tty: prompt autocomplete is off because zsh-autosuggestions is loaded (set LLEMBAS_TTY_AUTOCOMPLETE_FORCE=1 to use both)"
+    print -u2 -r -- "llembas-term: prompt autocomplete is off because zsh-autosuggestions is loaded (set LLEMBAS_TERM_AUTOCOMPLETE_FORCE=1 to use both)"
   fi
 }
 

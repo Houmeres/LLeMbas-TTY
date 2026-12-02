@@ -1,4 +1,4 @@
-//! LLeMbas TTY: what the terminal draws on the shell's input line.
+//! LLeMbas TERM: what the terminal draws on the shell's input line.
 //!
 //! - the rest of the line, dimmed after the cursor: from the terminal's own
 //!   history of commands, or from LLeMbas when the AI's autocomplete is on;

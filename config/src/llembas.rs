@@ -1,4 +1,4 @@
-//! LLeMbas TTY: the LLeMbas layer, built into the binary.
+//! LLeMbas TERM: the LLeMbas layer, built into the binary.
 //!
 //! The layer is Lua (`llembas/lua/` at the top of the repository). It is
 //! compiled in as text and offered to every Lua context through
@@ -33,7 +33,7 @@ pub fn register(lua: &Lua) -> anyhow::Result<()> {
     for (name, source) in MODULES {
         let loader = lua
             .load(*source)
-            .set_name(format!("=llembas-tty/{}.lua", name))
+            .set_name(format!("=llembas-term/{}.lua", name))
             .into_function()
             .with_context(|| format!("compiling the built-in module {}", name))?;
         preload

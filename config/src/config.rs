@@ -1025,10 +1025,23 @@ impl Config {
         // multiple.  In addition, it spawns a lot of subprocesses,
         // so we do this bit "by-hand"
 
-        // LLeMbas TTY: its own file names, never WezTerm's
-        let mut paths = vec![PathPossibility::optional(HOME_DIR.join(".llembas-tty.lua"))];
+        // LLeMbas TERM: its own file names, never WezTerm's
+        let mut paths = vec![PathPossibility::optional(
+            HOME_DIR.join(".llembas-term.lua"),
+        )];
         for dir in CONFIG_DIRS.iter() {
-            paths.push(PathPossibility::optional(dir.join("llembas-tty.lua")))
+            paths.push(PathPossibility::optional(dir.join("llembas-term.lua")))
+        }
+        // LLeMbas TERM: the terminal was LLeMbas TTY up to 1.0.0-beta.5. While
+        // there is no file of the new name, a person's file of the old name
+        // is read where it is (after every place of the new name), and they
+        // are told once to move it. It is never moved or changed for them.
+        let mut old_names = vec![HOME_DIR.join(".llembas-tty.lua")];
+        for dir in CONFIG_DIRS.iter() {
+            old_names.push(dir.with_file_name("llembas-tty").join("llembas-tty.lua"));
+        }
+        for path in &old_names {
+            paths.push(PathPossibility::optional(path.clone()));
         }
 
         if cfg!(windows) {
@@ -1042,17 +1055,17 @@ impl Config {
             // dir as the executable that will take precedence.
             if let Ok(exe_name) = std::env::current_exe() {
                 if let Some(exe_dir) = exe_name.parent() {
-                    // LLeMbas TTY: its own file name
+                    // LLeMbas TERM: its own file name
                     paths.insert(
                         0,
-                        PathPossibility::optional(exe_dir.join("llembas-tty.lua")),
+                        PathPossibility::optional(exe_dir.join("llembas-term.lua")),
                     );
                 }
             }
         }
-        // LLeMbas TTY: its own variable, WEZTERM_CONFIG_FILE is not honoured
-        if let Some(path) = std::env::var_os("LLEMBAS_TTY_CONFIG_FILE") {
-            log::trace!("Note: LLEMBAS_TTY_CONFIG_FILE is set in the environment");
+        // LLeMbas TERM: its own variable, WEZTERM_CONFIG_FILE is not honoured
+        if let Some(path) = std::env::var_os("LLEMBAS_TERM_CONFIG_FILE") {
+            log::trace!("Note: LLEMBAS_TERM_CONFIG_FILE is set in the environment");
             paths.insert(0, PathPossibility::required(path.into()));
         }
 
@@ -1076,18 +1089,38 @@ impl Config {
                     }
                 }
                 Ok(None) => continue,
-                Ok(Some(loaded)) => return loaded,
+                Ok(Some(loaded)) => {
+                    // LLeMbas TERM: said once in a run of the program
+                    if old_names.contains(&path_item.path) {
+                        static TOLD: std::sync::atomic::AtomicBool =
+                            std::sync::atomic::AtomicBool::new(false);
+                        if !TOLD.swap(true, Ordering::Relaxed) {
+                            log::warn!(
+                                "LLeMbas TERM is reading the configuration file of its earlier \
+                                 name, {}. Move it to {} (the old place is read only while \
+                                 there is no file in the new one).",
+                                path_item.path.display(),
+                                CONFIG_DIRS
+                                    .first()
+                                    .map(|dir| dir.join("llembas-term.lua"))
+                                    .unwrap_or_else(|| HOME_DIR.join(".llembas-term.lua"))
+                                    .display()
+                            );
+                        }
+                    }
+                    return loaded;
+                }
             }
         }
 
         // We didn't find (or were asked to skip) a wezterm.lua file, so
         // update the environment to make it simpler to understand this
         // state.
-        // LLeMbas TTY: its own variables
-        std::env::remove_var("LLEMBAS_TTY_CONFIG_FILE");
-        std::env::remove_var("LLEMBAS_TTY_CONFIG_DIR");
+        // LLeMbas TERM: its own variables
+        std::env::remove_var("LLEMBAS_TERM_CONFIG_FILE");
+        std::env::remove_var("LLEMBAS_TERM_CONFIG_DIR");
 
-        // LLeMbas TTY: with no configuration file (and not asked to skip one),
+        // LLeMbas TERM: with no configuration file (and not asked to skip one),
         // the built-in configuration applies the LLeMbas layer.
         if !CONFIG_SKIP.load(Ordering::Relaxed) {
             return match Self::try_builtin(overrides) {
@@ -1126,7 +1159,7 @@ impl Config {
         })
     }
 
-    /// LLeMbas TTY: evaluate the configuration that is built into the binary
+    /// LLeMbas TERM: evaluate the configuration that is built into the binary
     /// (`llembas/lua/default-config.lua`). The same steps as `try_load`, with
     /// the script taken from memory rather than from a file.
     fn try_builtin(overrides: &wezterm_dynamic::Value) -> anyhow::Result<LoadedConfig> {
@@ -1138,7 +1171,7 @@ impl Config {
 
                 let config: mlua::Value = smol::block_on(
                     lua.load(crate::llembas::DEFAULT_CONFIG)
-                        .set_name("=llembas-tty/default-config.lua")
+                        .set_name("=llembas-term/default-config.lua")
                         .eval_async(),
                 )?;
                 let config = Config::apply_overrides_to(&lua, config)?;
@@ -1208,10 +1241,10 @@ impl Config {
                 // problems earlier than we use them.
                 let _ = cfg.key_bindings();
 
-                // LLeMbas TTY: its own variables
-                std::env::set_var("LLEMBAS_TTY_CONFIG_FILE", p);
+                // LLeMbas TERM: its own variables
+                std::env::set_var("LLEMBAS_TERM_CONFIG_FILE", p);
                 if let Some(dir) = p.parent() {
-                    std::env::set_var("LLEMBAS_TTY_CONFIG_DIR", dir);
+                    std::env::set_var("LLEMBAS_TERM_CONFIG_DIR", dir);
                 }
                 Ok(cfg)
             });
@@ -1680,13 +1713,13 @@ impl Config {
         // de-facto standard for identifying the terminal.
         cmd.env("TERM_PROGRAM", "WezTerm");
         cmd.env("TERM_PROGRAM_VERSION", crate::wezterm_version());
-        // LLeMbas TTY: how a program knows that it runs in this terminal
-        cmd.env("LLEMBAS_TTY", crate::llembas_tty_version());
+        // LLeMbas TERM: how a program knows that it runs in this terminal
+        cmd.env("LLEMBAS_TERM", crate::llembas_term_version());
     }
 }
 
 fn default_check_for_updates() -> bool {
-    // LLeMbas TTY: off. Upstream's check asks GitHub about WezTerm's releases,
+    // LLeMbas TERM: off. Upstream's check asks GitHub about WezTerm's releases,
     // which are not this program's, and nothing leaves the machine unasked.
     false
 }
@@ -1820,29 +1853,29 @@ fn default_font_size() -> f64 {
     12.0
 }
 
-// LLeMbas TTY: its own cache, data and runtime directories, never WezTerm's
+// LLeMbas TERM: its own cache, data and runtime directories, never WezTerm's
 pub(crate) fn compute_cache_dir() -> anyhow::Result<PathBuf> {
     if let Some(runtime) = dirs_next::cache_dir() {
-        return Ok(runtime.join("llembas-tty"));
+        return Ok(runtime.join("llembas-term"));
     }
 
-    Ok(crate::HOME_DIR.join(".local/share/llembas-tty"))
+    Ok(crate::HOME_DIR.join(".local/share/llembas-term"))
 }
 
 pub(crate) fn compute_data_dir() -> anyhow::Result<PathBuf> {
     if let Some(runtime) = dirs_next::data_dir() {
-        return Ok(runtime.join("llembas-tty"));
+        return Ok(runtime.join("llembas-term"));
     }
 
-    Ok(crate::HOME_DIR.join(".local/share/llembas-tty"))
+    Ok(crate::HOME_DIR.join(".local/share/llembas-term"))
 }
 
 pub(crate) fn compute_runtime_dir() -> anyhow::Result<PathBuf> {
     if let Some(runtime) = dirs_next::runtime_dir() {
-        return Ok(runtime.join("llembas-tty"));
+        return Ok(runtime.join("llembas-term"));
     }
 
-    Ok(crate::HOME_DIR.join(".local/share/llembas-tty"))
+    Ok(crate::HOME_DIR.join(".local/share/llembas-term"))
 }
 
 pub fn pki_dir() -> anyhow::Result<PathBuf> {

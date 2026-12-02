@@ -5,14 +5,14 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<!-- LLeMbas TTY: its own names and identifier, here and below -->
-	<string>llembas-tty-gui</string>
+	<!-- LLeMbas TERM: its own names and identifier, here and below -->
+	<string>llembas-term-gui</string>
 	<key>CFBundleIdentifier</key>
-	<string>eu.llembas.tty</string>
+	<string>eu.llembas.term</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>LLeMbas TTY</string>
+	<string>LLeMbas TERM</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -34,7 +34,7 @@
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
 	<key>CFBundleDisplayName</key>
-	<string>LLeMbas TTY</string>
+	<string>LLeMbas TERM</string>
 	<key>NSRequiresAquaSystemAppearance</key>
 	<string>NO</string>
 	<key>NSAppleEventsUsageDescription</key>

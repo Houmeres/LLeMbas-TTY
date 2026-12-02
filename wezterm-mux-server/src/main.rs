@@ -15,11 +15,11 @@ use wezterm_mux_server_impl::update_mux_domains_for_server;
 mod daemonize;
 
 #[derive(Debug, Parser)]
-// LLeMbas TTY: its own name and version
+// LLeMbas TERM: its own name and version
 #[command(
-    name = "llembas-tty-mux-server",
-    about = "LLeMbas TTY: a terminal with LLeMbas built in, based on Wez's Terminal Emulator\nhttp://github.com/wezterm/wezterm",
-    version = config::llembas_tty_long_version(),
+    name = "llembas-term-mux-server",
+    about = "LLeMbas TERM: a terminal with LLeMbas built in, based on Wez's Terminal Emulator\nhttp://github.com/wezterm/wezterm",
+    version = config::llembas_term_long_version(),
     trailing_var_arg = true,
 )]
 struct Opt {
@@ -197,9 +197,9 @@ fn run() -> anyhow::Result<()> {
         "OLDPWD",
         "PWD",
         "SHLVL",
-        // LLeMbas TTY: its own variable names
-        "LLEMBAS_TTY_PANE",
-        "LLEMBAS_TTY_UNIX_SOCKET",
+        // LLeMbas TERM: its own variable names
+        "LLEMBAS_TERM_PANE",
+        "LLEMBAS_TERM_UNIX_SOCKET",
         "_",
     ] {
         std::env::remove_var(name);
@@ -314,8 +314,8 @@ mod ossl;
 pub fn spawn_listener() -> anyhow::Result<()> {
     let config = configuration();
     for unix_dom in &config.unix_domains {
-        // LLeMbas TTY: its own variable name
-        std::env::set_var("LLEMBAS_TTY_UNIX_SOCKET", unix_dom.socket_path());
+        // LLeMbas TERM: its own variable name
+        std::env::set_var("LLEMBAS_TERM_UNIX_SOCKET", unix_dom.socket_path());
         let mut listener = wezterm_mux_server_impl::local::LocalListener::with_domain(unix_dom)?;
         thread::spawn(move || {
             listener.run();

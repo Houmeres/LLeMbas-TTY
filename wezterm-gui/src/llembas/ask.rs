@@ -1,4 +1,4 @@
-//! LLeMbas TTY: the ask line.
+//! LLeMbas TERM: the ask line.
 //!
 //! The person presses the ask key at their prompt and the line they are on
 //! becomes a line for a question to LLeMbas, in its place: the row of the
@@ -61,6 +61,8 @@ struct AskState {
     gui_win: GuiWin,
     /// Sent or left: further keys do nothing while the overlay goes away.
     done: bool,
+    /// Which ask line of the pane this is (`state::ask_opened`).
+    opened: u64,
 }
 
 /// The columns a character takes.
@@ -136,8 +138,8 @@ pub fn toggle(term_window: &mut TermWindow, pane_id: PaneId, args: AskArgs) {
     if let Some(existing) = existing {
         // The key again leaves the ask line. Another overlay (search, copy
         // mode) keeps the pane: it was asked for first.
-        if existing.downcast_ref::<AskOverlay>().is_some() {
-            TermWindow::schedule_cancel_overlay_for_pane(window, pane_id);
+        if let Some(ask) = existing.downcast_ref::<AskOverlay>() {
+            ask.state.lock().close(pane_id);
         }
         return;
     }
@@ -159,11 +161,37 @@ pub fn toggle(term_window: &mut TermWindow, pane_id: PaneId, args: AskArgs) {
             window: window.clone(),
             gui_win: GuiWin::new(term_window),
             done: false,
+            opened: state::ask_opened(pane_id),
         }),
         sink: Mutex::new(std::io::sink()),
     });
     term_window.assign_overlay_for_pane(pane_id, overlay);
     window.invalidate();
+}
+
+/// Another model or mode was chosen while the ask line is there: what stands
+/// before the question says so at once. Nothing happens for a pane without one.
+pub fn set_prefix(term_window: &mut TermWindow, pane_id: PaneId, prefix: String) {
+    let existing = term_window
+        .pane_state(pane_id)
+        .overlay
+        .as_ref()
+        .map(|overlay| overlay.pane.clone());
+    if let Some(ask) = existing
+        .as_ref()
+        .and_then(|pane| pane.downcast_ref::<AskOverlay>())
+    {
+        ask.state.lock().prefix = prefix;
+        if let Some(window) = term_window.window.as_ref() {
+            window.invalidate();
+        }
+    }
+}
+
+impl Drop for AskOverlay {
+    fn drop(&mut self) {
+        state::ask_closed(self.delegate.pane_id(), self.state.lock().opened);
+    }
 }
 
 /// Hand the question to the layer: the event, with the window, the pane and
@@ -196,6 +224,7 @@ fn emit(name: String, window: GuiWin, pane: MuxPane, line: String) {
 impl AskState {
     fn close(&mut self, pane_id: PaneId) {
         self.done = true;
+        state::ask_closed(pane_id, self.opened);
         TermWindow::schedule_cancel_overlay_for_pane(self.window.clone(), pane_id);
     }
 

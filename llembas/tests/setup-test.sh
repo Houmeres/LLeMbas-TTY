@@ -5,7 +5,7 @@
 #   llembas/tests/setup-test.sh
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-SETUP="$ROOT/llembas/setup/llembas-tty-setup"
+SETUP="$ROOT/llembas/setup/llembas-term-setup"
 work="$(mktemp -d)"
 trap 'rm -rf "${work:?}"' EXIT
 failed=0
@@ -41,13 +41,28 @@ expect "dry run: from the stable releases by default" "$out" "would find the new
 expect "dry run: the IDE too" "$out" "would find the newest stable release of LLeMbas/LLeMbas-IDE"
 if [ -z "$(find "$work/empty" -mindepth 1 | head -n1)" ]; then ok "a dry run writes nothing"; else bad "a dry run wrote: $(find "$work/empty" -mindepth 1 | head)"; fi
 
-out="$(run "$work/empty" LLEMBAS_TTY=1.0.0-beta.3 bash "$SETUP" --dry-run --no-ide)"
+out="$(run "$work/empty" LLEMBAS_TERM=1.0.0-beta.3 bash "$SETUP" --dry-run --no-ide)"
 expect "a beta terminal asks for the betas" "$out" "newest beta release of LLeMbas/LLeMbas-CLI"
 refuse "--no-ide leaves the IDE out" "$out" "LLeMbas-IDE"
 
 out="$(run "$work/empty" bash "$SETUP")"
 expect "nobody to answer: nothing is installed" "$out" "left out"
 if [ -z "$(find "$work/empty" -mindepth 1 | head -n1)" ]; then ok "and nothing is written"; else bad "written without an answer: $(find "$work/empty" -mindepth 1 | head)"; fi
+
+# The shell integration's line of the terminal's old name in an rc file: the new line is said,
+# and the file is not touched.
+mkdir -p "$work/rc/.local/bin"
+cp "$work/full/.local/bin/lembas" "$work/full/.local/bin/llembas-ide" "$work/rc/.local/bin/"
+# shellcheck disable=SC2016  # as a person wrote it in their rc file
+printf '%s\n' 'export EDITOR=vi' '[ -n "$LLEMBAS_TTY" ] && . /usr/share/llembas-tty/shell/llembas-tty.sh' >"$work/rc/.zshrc"
+before="$(sha256sum <"$work/rc/.zshrc")"
+out="$(run "$work/rc" bash "$SETUP" --yes)"
+expect "an rc file with the old name's line is named" "$out" "$work/rc/\.zshrc still has the shell integration's line"
+# shellcheck disable=SC2016  # a pattern for the line as it is printed
+expect "with the line that replaces it" "$out" '\[ -n "\$LLEMBAS_TERM" \] && \. /.*share/llembas-term/shell/llembas-term\.sh'
+if [ "$(sha256sum <"$work/rc/.zshrc")" = "$before" ]; then ok "and the rc file is not changed"; else bad "the rc file was changed"; fi
+out="$(run "$work/full" bash "$SETUP" --yes)"
+refuse "no rc file with it: nothing is said of it" "$out" "old name"
 
 # A release on this machine: a listing, an installer that would leave a mark, and sums.
 rel="$work/forge/LLeMbas/LLeMbas-CLI/releases/download/v9.9.9"

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <content_rating type="oars-1.0" />
+  <id>eu.llembas.term</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>LLeMbas TERM</name>
+  <summary>A terminal with LLeMbas built in</summary>
+  <description>
+    <p>
+      LLeMbas TERM is a terminal emulator and multiplexer, a fork of WezTerm,
+      with the LLeMbas agent built in. By default it is an ordinary terminal
+      and nothing leaves the machine.
+    </p>
+    <p>
+      On a key, the line you are on becomes a line for a question to LLeMbas.
+      The answer shows beside your shell, and what the agent does in a shell
+      is typed at your own prompt, where you see it. The command line has
+      suggestions from your own history and colours, drawn by the terminal.
+    </p>
+    <p>
+      The engine is the LLeMbas CLI and the editor is LLeMbas IDE, each
+      installed on its own; the terminal uses the ones you have.
+    </p>
+  </description>
+  <launchable type="desktop-id">eu.llembas.term.desktop</launchable>
+  <url type="homepage">https://llembas.eu</url>
+  <provides>
+    <binary>llembas-term</binary>
+  </provides>
+</component>

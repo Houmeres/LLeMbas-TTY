@@ -565,7 +565,7 @@ impl crate::TermWindow {
                 }
             }
 
-            // LLeMbas TTY: the pane's lines go to the painter through what the
+            // LLeMbas TERM: the pane's lines go to the painter through what the
             // terminal draws on the shell's input line (a suggestion, colours);
             // with none of that on, this is the pane's own with_lines_mut
             crate::llembas::decorate::with_lines_mut(

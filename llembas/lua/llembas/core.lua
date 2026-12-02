@@ -1,4 +1,4 @@
--- LLeMbas TTY: the pure half of the LLeMbas layer.
+-- LLeMbas TERM: the pure half of the LLeMbas layer.
 --
 -- Nothing in this file touches the terminal, the file system or a process:
 -- every function takes plain values and returns plain values, so that all of
@@ -18,15 +18,20 @@ M.MIN_CLI_VERSION = '2.0.0-beta.18'
 
 -- What the terminal needs of the CLI beyond that, by the names the CLI gives
 -- its own parts (`lembas --version --json` -> capabilities). See M.cli_info.
-M.CONTRACT = 2
+-- Contract 4 is the one that knows this terminal by its name: LLEMBAS_TERM in
+-- a pane's environment, the status directory `llembas-term`, the record
+-- `llembas-term-status=1`. An engine of an older contract does not recognise
+-- the terminal at all, so nothing of the engine is used below it.
+M.CONTRACT = 4
 M.CAP = {
   display = 'terminal_surface', -- `lembas terminal`, the display
   models = 'terminal_models', -- `lembas terminal models`
   settings = 'terminal_settings', -- `lembas terminal settings`: what the person chose, remembered
   placed = 'terminal_placed', -- manual mode: a command placed at the prompt, not entered
 }
--- The contract a part came with, where that is later than M.CONTRACT.
-M.CAP_CONTRACT = { settings = 3, placed = 3 }
+-- The contract a part came with, where that is later than M.CONTRACT (none
+-- is today: the settings and placing came with 3, the names with 4).
+M.CAP_CONTRACT = {}
 
 M.LIMITS = {
   max_blocks = 20, -- the most command blocks a context may carry
@@ -114,13 +119,28 @@ function M.defaults()
       display = { key = 'D', mods = 'CTRL|SHIFT' },
       private = { key = 'H', mods = 'CTRL|SHIFT' },
       ide = { key = 'E', mods = 'CTRL|SHIFT' },
+      model = { key = 'M', mods = 'CTRL|SHIFT' }, -- the list of chat models
+      ac_model = { key = 'M', mods = 'CTRL|ALT' }, -- the list of autocomplete models
+      -- On the ask line: the other mode (manual, auto). Anywhere else the key does what it
+      -- did before (Ctrl+Tab: the next tab).
+      mode_next = { key = 'Tab', mods = 'CTRL' },
+      -- The terminal's command palette once more: Ctrl+Shift+P is handed to LLeMbas IDE
+      -- while it is the program in front, and this one never is.
+      palette = { key = 'P', mods = 'CTRL|SHIFT|ALT' },
       -- in the command palette only, until given a key:
       ask_screen = false,
       always = false,
       new = false,
-      model = false,
       mode = false,
     },
+    -- LLeMbas IDE has the same keys. While it is the program in front of a pane (it says so
+    -- itself: the user variable llembas_ide=1), the keys both have go to it, not to the
+    -- terminal. false: the terminal keeps its keys everywhere.
+    ide_keys = true,
+    -- Honour the kitty keyboard protocol for a program that asks for it (the configuration's
+    -- enable_kitty_keyboard, unless your own file sets it): such a program can then tell
+    -- Ctrl+Shift+A from Ctrl+A. A program that does not ask gets its keys as before.
+    kitty_keyboard = true,
     -- The display: the pane on the right in which LLeMbas answers.
     display = {
       width = 0.33, -- of the pane it is opened beside
@@ -1080,6 +1100,13 @@ function M.cli_supports_terminal(version_text)
   return cmp >= 0
 end
 
+-- The names an older engine knows this terminal by are gone, so with one of
+-- those nothing of LLeMbas works here: is this CLI (M.cli_info's table) of a
+-- contract before M.CONTRACT?
+function M.cli_before_contract(info)
+  return type(info) == 'table' and type(info.contract) == 'number' and info.contract < M.CONTRACT
+end
+
 -- THE capability check of the display and what came with it, in one place.
 -- What `lembas --version --json` printed, decoded: { version, terminal_contract,
 -- capabilities = { names } }. Returns { version, contract, has = { name = true } },
@@ -1463,10 +1490,171 @@ function M.ask_prefix(model, mode, screen)
 end
 
 ----------------------------------------------------------------------------
--- A pane's status record: what the shell integration says at every prompt
--- (llembas/shell/llembas-tty.sh), as the user variable `llembas_tty_status`.
+-- Keys that LLeMbas IDE has too
 
-M.STATUS_VAR = 'llembas_tty_status'
+-- The user variable by which LLeMbas IDE says that it is the program in front
+-- of a pane: '1' while it runs, emptied when it leaves. Whatever runs in a
+-- pane can set it; all it does is send that pane the keys below.
+M.IDE_VAR = 'llembas_ide'
+
+-- The chords of the family, as { key, mods }.
+M.IDE_KEYS = {
+  { 'A', 'CTRL|SHIFT' },
+  { 'Tab', 'CTRL' },
+  { 'M', 'CTRL|SHIFT' },
+  { 'M', 'CTRL|ALT' },
+  { 'A', 'CTRL|ALT' },
+  { 'I', 'CTRL|SHIFT' },
+  { 'G', 'CTRL|SHIFT' },
+  { 'Y', 'CTRL|SHIFT' },
+  { 'J', 'CTRL|SHIFT' },
+  { 'Y', 'CTRL|ALT|SHIFT' },
+  { 'E', 'CTRL|SHIFT' },
+  { 'D', 'CTRL|SHIFT' },
+  { 'P', 'CTRL|SHIFT' },
+  { 'LeftArrow', 'ALT' },
+  { 'RightArrow', 'ALT' },
+}
+
+-- What the terminal does with a chord of the family that no key of the layer
+-- has, where it does anything: { action name, argument }. A chord that is not
+-- here and that no key of the layer has is not bound at all, and reaches the
+-- program in the pane as every unbound key does.
+M.IDE_TERMINAL_KEYS = {
+  ['CTRL|SHIFT+P'] = { 'ActivateCommandPalette' },
+  ['CTRL+TAB'] = { 'ActivateTabRelative', 1 },
+}
+
+local MOD_BITS = { SHIFT = 1, ALT = 2, CTRL = 4, SUPER = 8 }
+local MOD_ORDER = { 'CTRL', 'ALT', 'SHIFT', 'SUPER' }
+
+-- The modifiers of a binding ('CTRL|SHIFT', 'SHIFT | CTRL', 'NONE') as the
+-- protocol's bits (shift 1, alt 2, ctrl 4, super 8); nil for a word that is
+-- none of them.
+function M.mod_bits(mods)
+  if type(mods) ~= 'string' then
+    return nil
+  end
+  local bits, seen = 0, {}
+  for word in mods:gmatch('[^|%s]+') do
+    local name = word:upper()
+    if name == 'OPT' or name == 'META' then
+      name = 'ALT'
+    elseif name == 'CMD' or name == 'WIN' then
+      name = 'SUPER'
+    end
+    if name ~= 'NONE' then
+      local bit = MOD_BITS[name]
+      if not bit then
+        return nil
+      end
+      if not seen[name] then
+        seen[name] = true
+        bits = bits + bit
+      end
+    end
+  end
+  return bits
+end
+
+-- A chord in one spelling, to compare two: 'CTRL|SHIFT+A'. nil for what is none.
+function M.chord(key, mods)
+  local bits = M.mod_bits(mods)
+  if type(key) ~= 'string' or key == '' or not bits then
+    return nil
+  end
+  local names = {}
+  for _, name in ipairs(MOD_ORDER) do
+    local bit = MOD_BITS[name]
+    if bits % (bit * 2) >= bit then
+      names[#names + 1] = name
+    end
+  end
+  return table.concat(names, '|') .. '+' .. key:upper()
+end
+
+-- The event behind such a chord: 'llembas-pass-ctrl-shift-p'.
+function M.pass_event(chord)
+  return 'llembas-pass-' .. (chord:lower():gsub('[|+]', '-'))
+end
+
+local IDE_CHORDS
+-- Is this chord one of the family's?
+function M.is_ide_chord(key, mods)
+  if not IDE_CHORDS then
+    IDE_CHORDS = {}
+    for _, k in ipairs(M.IDE_KEYS) do
+      IDE_CHORDS[M.chord(k[1], k[2])] = true
+    end
+  end
+  local c = M.chord(key, mods)
+  return c ~= nil and IDE_CHORDS[c] == true
+end
+
+-- The bytes a chord is for a program that reads the kitty keyboard protocol
+-- (its first level, "disambiguate escape codes", which is also the older
+-- CSI u form): CSI <key> ; <1 + modifiers> u, where <key> is the code point
+-- of the key without Shift (a = 97, Tab = 9); the arrows keep their own form,
+-- CSI 1 ; <1 + modifiers> D and C. Written by hand because the terminal's
+-- "send this key" goes through its older encoder, in which Ctrl+Shift+A and
+-- Ctrl+A are the same byte. nil for a key this does not know, and for a chord
+-- with no modifier.
+function M.ide_key_bytes(key, mods)
+  local bits = M.mod_bits(mods)
+  if type(key) ~= 'string' or not bits or bits == 0 then
+    return nil
+  end
+  local m = bits + 1
+  local name = key:upper()
+  if name == 'LEFTARROW' then
+    return string.format('\27[1;%dD', m)
+  elseif name == 'RIGHTARROW' then
+    return string.format('\27[1;%dC', m)
+  elseif name == 'TAB' then
+    return string.format('\27[9;%du', m)
+  elseif #key == 1 and key:match('^[%a%d]$') then
+    return string.format('\27[%d;%du', key:lower():byte(), m)
+  end
+  return nil
+end
+
+-- Is LLeMbas IDE the program in front of a pane, by what the pane's user
+-- variables say?
+function M.ide_in_front(vars)
+  return type(vars) == 'table' and vars[M.IDE_VAR] == '1'
+end
+
+-- Is this path a configuration file of the terminal's earlier name
+-- (LLeMbas TTY, up to 1.0.0-beta.5), which is still read where it is?
+function M.is_old_config(path)
+  if type(path) ~= 'string' then
+    return false
+  end
+  local name = path:match('([^/\\]+)$') or ''
+  return name == 'llembas-tty.lua' or name == '.llembas-tty.lua'
+end
+
+-- Where that file belongs now: beside where it is, under the new name.
+function M.new_config_path(path)
+  local dir, name = path:match('^(.*)[/\\]([^/\\]+)$')
+  if not dir then
+    return 'llembas-term.lua'
+  end
+  if name == '.llembas-tty.lua' then
+    return dir .. '/.llembas-term.lua'
+  end
+  local parent = dir:match('^(.*)[/\\]llembas%-tty$')
+  if parent then
+    return parent .. '/llembas-term/llembas-term.lua'
+  end
+  return dir .. '/llembas-term.lua'
+end
+
+----------------------------------------------------------------------------
+-- A pane's status record: what the shell integration says at every prompt
+-- (llembas/shell/llembas-term.sh), as the user variable `llembas_term_status`.
+
+M.STATUS_VAR = 'llembas_term_status'
 
 -- parse_status(text) -> { id, seq, state, exit|nil, ran, time|nil, shell|nil,
 -- cwd|nil, host|nil } or nil when the text is not a record. It is what a pane
@@ -1480,7 +1668,7 @@ function M.parse_status(text)
   for line in (text .. '\n'):gmatch('([^\n]*)\n') do
     line = line:gsub('\r$', '')
     if first then
-      if line ~= 'llembas-tty-status=1' then
+      if line ~= 'llembas-term-status=1' then
         return nil
       end
       first = false
@@ -1531,7 +1719,7 @@ end
 -- came by user variable: no process id (the shell may be on another machine)
 -- and `via=uservar`, so that a reader knows it is what the pane said.
 function M.status_text(rec)
-  local lines = { 'llembas-tty-status=1', 'id=' .. rec.id, string.format('seq=%d', rec.seq), 'state=' .. rec.state }
+  local lines = { 'llembas-term-status=1', 'id=' .. rec.id, string.format('seq=%d', rec.seq), 'state=' .. rec.state }
   if rec.exit then
     lines[#lines + 1] = string.format('exit=%d', rec.exit)
   end
@@ -1568,20 +1756,20 @@ function M.status_dir(getenv, home)
     end
     return nil
   end
-  local explicit = abs 'LLEMBAS_TTY_STATUS_DIR'
+  local explicit = abs 'LLEMBAS_TERM_STATUS_DIR'
   if explicit then
     return explicit
   end
   local runtime = abs 'XDG_RUNTIME_DIR'
   if runtime then
-    return runtime .. '/llembas-tty'
+    return runtime .. '/llembas-term'
   end
   local state = abs 'XDG_STATE_HOME'
   if state then
-    return state .. '/llembas-tty'
+    return state .. '/llembas-term'
   end
   if type(home) == 'string' and home ~= '' then
-    return home .. '/.local/state/llembas-tty'
+    return home .. '/.local/state/llembas-term'
   end
   return nil
 end
@@ -1654,22 +1842,28 @@ end
 ----------------------------------------------------------------------------
 -- Words
 
--- The program that installs what is missing (llembas/setup/llembas-tty-setup, beside the
+-- The program that installs what is missing (llembas/setup/llembas-term-setup, beside the
 -- terminal's own binaries).
-M.SETUP_NAME = 'llembas-tty-setup'
+M.SETUP_NAME = 'llembas-term-setup'
 
 M.messages = {
   cli_missing = 'The LLeMbas CLI (lembas) is not installed: it is not on PATH and not in ~/.local/bin.\r\n'
     .. 'Install it with the command palette entry "LLeMbas: set up (CLI and IDE)",\r\n'
-    .. 'or in a shell:  llembas-tty-setup\r\n\r\n'
+    .. 'or in a shell:  llembas-term-setup\r\n\r\n'
     .. 'If it is somewhere else: require("llembas").apply(config, { cli = "/path/to/lembas" })',
   cli_missing_short = 'The LLeMbas CLI (lembas) is still not found. Run "LLeMbas: set up (CLI and IDE)", or set the `cli` option.',
   ide_missing = 'LLeMbas IDE (llembas-ide) is not installed: it is not on PATH and not in ~/.local/bin.\r\n'
     .. 'Install it with the command palette entry "LLeMbas: set up (CLI and IDE)",\r\n'
-    .. 'or in a shell:  llembas-tty-setup',
-  setup_missing = 'The set-up program (llembas-tty-setup) is not beside this terminal. Install the LLeMbas CLI and LLeMbas IDE by their own installers.',
+    .. 'or in a shell:  llembas-term-setup',
+  setup_missing = 'The set-up program (llembas-term-setup) is not beside this terminal. Install the LLeMbas CLI and LLeMbas IDE by their own installers.',
   cli_too_old = 'This LLeMbas CLI is too old to work with the terminal: it is %s, and %s or newer is needed.\r\n'
     .. 'Update it with:  lembas update',
+  contract_old = 'This LLeMbas CLI (%s) is from before the terminal was renamed LLeMbas TERM, and does not know it:\r\n'
+    .. 'it speaks terminal contract %d, and LLeMbas TERM needs %d.\r\n'
+    .. 'Update it with:  lembas update\r\n\r\n'
+    .. 'Until then, the key that opens the CLI itself works: %s.',
+  contract_old_short = 'This LLeMbas CLI is from before the terminal was renamed (terminal contract %d, and %d is needed): nothing it answers reaches this terminal. Update it with:  lembas update',
+  old_config = 'Your configuration is still read from the old name: %s. Move it to %s.',
   display_missing = 'This LLeMbas CLI (%s) cannot be the terminal\'s display yet: that came in a newer one.\r\n'
     .. 'Update it with:  lembas update\r\n\r\n'
     .. 'Until then, the key that opens the CLI itself works: %s.',

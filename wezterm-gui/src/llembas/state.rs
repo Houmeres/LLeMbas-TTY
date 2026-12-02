@@ -1,4 +1,4 @@
-//! LLeMbas TTY: what the layer said is on, and what outlives one pane.
+//! LLeMbas TERM: what the layer said is on, and what outlives one pane.
 
 use llembas_line::history::{self, Entry, History};
 use mux::pane::PaneId;
@@ -96,6 +96,8 @@ lazy_static::lazy_static! {
     static ref STATUS: Mutex<HashMap<PaneId, PaneStatus>> = Mutex::new(HashMap::new());
     /// The input mark last written for a pane: the record's id and seq, typed.
     static ref MARKS: Mutex<HashMap<PaneId, (String, u64, bool)>> = Mutex::new(HashMap::new());
+    /// Panes whose line is the ask line now, and which opening of it.
+    static ref ASKING: Mutex<HashMap<PaneId, u64>> = Mutex::new(HashMap::new());
     static ref COMMANDS: Mutex<Option<Commands>> = Mutex::new(None);
     /// Where the command last remembered for a pane stood on its screen.
     static ref REMEMBERED: Mutex<HashMap<PaneId, (StableRowIndex, usize)>> =
@@ -122,6 +124,28 @@ pub fn options() -> Options {
 pub fn set_options(options: Options) {
     *OPTIONS.lock() = options;
     changed();
+}
+
+/// The ask line of a pane was opened. Returns which opening it is, for
+/// `ask_closed`: an ask line that goes away late must not take the mark of
+/// the one that was opened after it.
+pub fn ask_opened(pane_id: PaneId) -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let opened = NEXT.fetch_add(1, Ordering::Relaxed);
+    ASKING.lock().insert(pane_id, opened);
+    opened
+}
+
+pub fn ask_closed(pane_id: PaneId, opened: u64) {
+    let mut asking = ASKING.lock();
+    if asking.get(&pane_id) == Some(&opened) {
+        asking.remove(&pane_id);
+    }
+}
+
+/// Is the line of this pane the ask line now?
+pub fn asking(pane_id: PaneId) -> bool {
+    ASKING.lock().contains_key(&pane_id)
 }
 
 pub fn questions() -> Vec<String> {

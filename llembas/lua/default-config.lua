@@ -1,5 +1,5 @@
--- LLeMbas TTY: the configuration used when the person has none of their own
--- ($XDG_CONFIG_HOME/llembas-tty/llembas-tty.lua or ~/.llembas-tty.lua).
+-- LLeMbas TERM: the configuration used when the person has none of their own
+-- ($XDG_CONFIG_HOME/llembas-term/llembas-term.lua or ~/.llembas-term.lua).
 -- It is the terminal's defaults with the LLeMbas layer applied. A person's
 -- own file starts from the same four lines.
 local wezterm = require 'wezterm'

@@ -1,4 +1,4 @@
-//! LLeMbas TTY: the rest of a line asked of LLeMbas, for the suggestion after
+//! LLeMbas TERM: the rest of a line asked of LLeMbas, for the suggestion after
 //! the cursor when the AI's autocomplete is on.
 //!
 //! The line so far goes to `lembas complete --shell …` on its standard
@@ -159,7 +159,7 @@ pub fn suggestion(
         line: typed.to_string(),
         model: options.ac_model.clone(),
         timeout_ms: complete::timeout_for(options.ac_timeout_ms, COLD.load(Ordering::Relaxed)),
-        version: config::llembas_tty_version().to_string(),
+        version: config::llembas_term_version().to_string(),
         debug: options.ac_debug,
     };
     let spawned = std::thread::Builder::new()

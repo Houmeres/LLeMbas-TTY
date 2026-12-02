@@ -118,11 +118,11 @@ impl UnixDomain {
             Some(cmd) => Ok(cmd.iter().map(Into::into).collect()),
             None => Ok(vec![
                 std::env::current_exe()?
-                    // LLeMbas TTY: its own binary names
+                    // LLeMbas TERM: its own binary names
                     .with_file_name(if cfg!(windows) {
-                        "llembas-tty-mux-server.exe"
+                        "llembas-term-mux-server.exe"
                     } else {
-                        "llembas-tty-mux-server"
+                        "llembas-term-mux-server"
                     })
                     .into_os_string(),
                 OsString::from("--daemonize"),

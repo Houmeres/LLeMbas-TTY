@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# LLeMbas TTY's set-up: install what is missing of the LLeMbas family beside the terminal —
+# LLeMbas TERM's set-up: install what is missing of the LLeMbas family beside the terminal —
 # the LLeMbas CLI (`lembas`) and LLeMbas IDE (`llembas-ide`) — each as its own installation,
 # the same one you use outside this terminal. The terminal carries no copy of either.
 #
-#   llembas-tty-setup [--yes] [--dry-run] [--channel stable|beta] [--no-cli] [--no-ide]
+#   llembas-term-setup [--yes] [--dry-run] [--channel stable|beta] [--no-cli] [--no-ide]
 #
 # For each one that is not installed it says what it would do and asks. What it then runs is
 # that product's own installer, from that product's own release, and only after checking it:
 # the release's SHA256SUMS must be signed with the LLeMbas release key, and the installer must
 # match SHA256SUMS. Nothing runs as root; nothing that is already installed is touched (each
 # product updates itself: `lembas update`, `llembas-ide update`).
+#
+# It changes no file of yours. When ~/.zshrc or ~/.bashrc still has the shell integration's line
+# from the terminal's earlier name (LLeMbas TTY), it prints the line to put there instead.
 #
 # Environment (for a mirror or a build of your own):
 #   LLEMBAS_SETUP_FORGE    where the releases are (default https://github.com)
@@ -33,7 +36,7 @@ TMP=""
 
 say() { printf '%s\n' "$*"; }
 note() { printf '  %s\n' "$*"; }
-warn() { printf 'llembas-tty-setup: %s\n' "$*" >&2; }
+warn() { printf 'llembas-term-setup: %s\n' "$*" >&2; }
 die() {
   warn "$*"
   exit 1
@@ -49,7 +52,7 @@ cleanup() {
 # Started by the terminal in a pane of its own, the pane closes with this program: wait for a
 # key first, so that what was said can be read.
 pause() {
-  [ -n "${LLEMBAS_TTY_PANE:-}" ] && [ "$YES" != 1 ] && [ -r /dev/tty ] || return 0
+  [ -n "${LLEMBAS_TERM_PANE:-}" ] && [ "$YES" != 1 ] && [ -r /dev/tty ] || return 0
   printf '\nPress Enter to close. ' >/dev/tty
   read -r _ </dev/tty || true
 }
@@ -60,7 +63,7 @@ channel() {
     printf '%s' "$CHANNEL"
     return
   fi
-  case "${LLEMBAS_TTY:-}" in *-*) printf beta ;; *) printf stable ;; esac
+  case "${LLEMBAS_TERM:-}" in *-*) printf beta ;; *) printf stable ;; esac
 }
 
 # A program on PATH, or where both installers put theirs.
@@ -170,6 +173,27 @@ setup_ide() {
   bash "$installer" --version "${tag#v}" --channel "$chan" --no-cli --yes || die "LLeMbas IDE's installer stopped — see above"
 }
 
+# The terminal was LLeMbas TTY up to 1.0.0-beta.5, and its README gave a line for ~/.zshrc (or
+# ~/.bashrc) that sources a file which is no longer there, behind a variable that is no longer
+# set: it does nothing now. Say so, with the line that replaces it. The files are only read.
+old_rc_line() {
+  local rc here file=/usr/share/llembas-term/shell/llembas-term.sh
+  here="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")" 2>/dev/null && pwd)" || here=""
+  # unpacked from the tarball: the integration is beside the programs, not under /usr
+  if [ -n "$here" ] && [ -r "$here/../../share/llembas-term/shell/llembas-term.sh" ]; then
+    file="$(cd "$here/../../share/llembas-term/shell" && pwd)/llembas-term.sh"
+  fi
+  for rc in "$HOME/.zshrc" "$HOME/.bashrc"; do
+    [ -r "$rc" ] || continue
+    grep -q 'llembas-tty' "$rc" 2>/dev/null || continue
+    say ""
+    say "$rc still has the shell integration's line from the terminal's old name (LLeMbas TTY)."
+    say "It does nothing any more. Replace it with this one (this program does not change your files):"
+    # shellcheck disable=SC2016  # said to the person as they would write it
+    say '  [ -n "$LLEMBAS_TERM" ] && . '"$file"
+  done
+}
+
 main() {
   trap cleanup EXIT
   while [ $# -gt 0 ]; do
@@ -193,9 +217,10 @@ main() {
   case "$(channel)" in stable | beta) ;; *) die "--channel is stable or beta" ;; esac
   [ "$DRY" = 1 ] || TMP="$(mktemp -d)"
 
-  say "LLeMbas TTY set-up ($(channel) releases)"
+  say "LLeMbas TERM set-up ($(channel) releases)"
   [ "$WANT_CLI" != 1 ] || setup_cli
   [ "$WANT_IDE" != 1 ] || setup_ide
+  old_rc_line
 
   if [ "$DRY" != 1 ]; then
     say ""

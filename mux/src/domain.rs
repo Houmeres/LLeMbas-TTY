@@ -476,12 +476,12 @@ impl LocalDomain {
         if let Some(dir) = command_dir {
             cmd.cwd(dir);
         }
-        // LLeMbas TTY: its own variable names, so that neither this program
+        // LLeMbas TERM: its own variable names, so that neither this program
         // nor a WezTerm running beside it talks to the other's panes.
-        if let Ok(sock) = std::env::var("LLEMBAS_TTY_UNIX_SOCKET") {
-            cmd.env("LLEMBAS_TTY_UNIX_SOCKET", sock);
+        if let Ok(sock) = std::env::var("LLEMBAS_TERM_UNIX_SOCKET") {
+            cmd.env("LLEMBAS_TERM_UNIX_SOCKET", sock);
         }
-        cmd.env("LLEMBAS_TTY_PANE", pane_id.to_string());
+        cmd.env("LLEMBAS_TERM_PANE", pane_id.to_string());
         if let Some(agent) = Mux::get().agent.as_ref() {
             cmd.env("SSH_AUTH_SOCK", agent.path());
         }

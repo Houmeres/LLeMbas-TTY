@@ -1,4 +1,4 @@
--- LLeMbas TTY: a stand-in for the terminal's `wezterm` module, for the tests.
+-- LLeMbas TERM: a stand-in for the terminal's `wezterm` module, for the tests.
 -- It records what the layer asks the terminal to do and does none of it,
 -- except chmod, which is run for real so that the file mode can be checked.
 
@@ -11,6 +11,7 @@ function F.new(env)
     target_triple = env.target_triple or 'x86_64-unknown-linux-gnu',
     executable_dir = env.executable_dir or '/nonexistent/bin',
     home_dir = env.home_dir or '/nonexistent/home',
+    config_file = env.config_file,
     handlers = {},
     logs = {},
     spawned = {},
@@ -101,7 +102,7 @@ end
 -- The terminal's own part (`wezterm.llembas`), recording what it is asked.
 function F.native()
   local n = { calls = {} }
-  for _, name in ipairs { 'ask_line', 'configure', 'notice', 'hint', 'status', 'set_private', 'command_ended', 'clear_history' } do
+  for _, name in ipairs { 'ask_line', 'ask_prefix', 'configure', 'notice', 'hint', 'status', 'set_private', 'command_ended', 'clear_history' } do
     n[name] = function(...)
       n.calls[#n.calls + 1] = { name, ... }
       return true
@@ -111,6 +112,10 @@ function F.native()
   -- (a test sets n.status_text and n.dir)
   function n.complete_status()
     return n.status_text or 'engine: none'
+  end
+  -- is the pane's line the ask line (a test sets n.asking)
+  function n.ask_active()
+    return n.asking == true
   end
   function n.data_dir()
     return n.dir or ''

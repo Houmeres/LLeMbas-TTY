@@ -31,7 +31,7 @@ mod font;
 mod frontend;
 pub mod keyassignment;
 mod keys;
-// LLeMbas TTY: the built-in Lua layer
+// LLeMbas TERM: the built-in Lua layer
 pub mod llembas;
 pub mod lua;
 pub mod meta;
@@ -385,10 +385,10 @@ pub fn create_user_owned_dirs(p: &Path) -> anyhow::Result<()> {
 }
 
 fn xdg_config_home() -> PathBuf {
-    // LLeMbas TTY: its own directory, never WezTerm's
-    match std::env::var_os("XDG_CONFIG_HOME").map(|s| PathBuf::from(s).join("llembas-tty")) {
+    // LLeMbas TERM: its own directory, never WezTerm's
+    match std::env::var_os("XDG_CONFIG_HOME").map(|s| PathBuf::from(s).join("llembas-term")) {
         Some(p) => p,
-        None => HOME_DIR.join(".config").join("llembas-tty"),
+        None => HOME_DIR.join(".config").join("llembas-term"),
     }
 }
 
@@ -398,8 +398,8 @@ fn config_dirs() -> Vec<PathBuf> {
 
     #[cfg(unix)]
     if let Some(d) = std::env::var_os("XDG_CONFIG_DIRS") {
-        // LLeMbas TTY: its own directory, never WezTerm's
-        dirs.extend(std::env::split_paths(&d).map(|s| PathBuf::from(s).join("llembas-tty")));
+        // LLeMbas TERM: its own directory, never WezTerm's
+        dirs.extend(std::env::split_paths(&d).map(|s| PathBuf::from(s).join("llembas-term")));
     }
 
     dirs

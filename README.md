@@ -1,6 +1,6 @@
-# LLeMbas TTY
+# LLeMbas TERM
 
-**LLeMbas in the terminal.** LLeMbas TTY is a fork of
+**LLeMbas in the terminal.** LLeMbas TERM is a fork of
 [WezTerm](https://github.com/wezterm/wezterm) with LLeMbas built into it: you ask at your own
 prompt, the answer shows beside your shell, and what the agent does in a shell it types into
 your pane, at your prompt, where you see it. It is not a terminal that starts another
@@ -16,17 +16,23 @@ copy of either: it uses the ones you have and installs what is missing when you 
 (*Set-up*, below). The CLI logs in to your own LLeMbas server and uses that server's models.
 
 **State: beta.** Built and packaged by CI for Linux x86-64 (a `.deb` and a tarball on the
-releases page); macOS and Windows are not packaged yet. Asking needs a LLeMbas CLI that can
-be the terminal's display (2.0.0-beta.19 or newer); with an older one the terminal says so in
-words, with how to update. Version in `VERSION`, changes in `CHANGELOG.md`. MIT, like
-WezTerm — see `LICENSE.md`.
+releases page); macOS and Windows are not packaged yet. It needs a LLeMbas CLI that knows the
+terminal by this name (the CLI's *terminal contract 4*; `lembas update` brings it); with an
+older one the terminal says so in words, with how to update. Version in `VERSION`, changes in
+`CHANGELOG.md`. MIT, like WezTerm — see `LICENSE.md`.
+
+**It was called LLeMbas TTY** up to 1.0.0-beta.5. If you are upgrading from that, read
+*Coming from LLeMbas TTY* below: update the CLI first, and change one line in your `~/.zshrc`.
 
 ## How it works
 
 - **Ask in place.** `Ctrl+Shift+A` turns the line you are on into a line for a question:
   `llembas <model> · <mode> › `, so you see which model and mode will answer before you send.
   Type, `Enter` sends, `Escape` or the key again leaves it — and your shell's line is as it
-  was: nothing you type on the ask line reaches the shell. It edits like a shell line
+  was: nothing you type on the ask line reaches the shell. On the ask line `Ctrl+Tab` switches
+  the mode, manual ↔ auto, and `Ctrl+Shift+M` opens the list of models: the line says the
+  choice at once, your question stays as you typed it, and the choice is remembered like any
+  other (*Settings*). It edits like a shell line
   (arrows, `Home`/`End`, `Ctrl`/`Alt`+arrows by word, `Ctrl+W`, `Ctrl+U`, `Ctrl+K`, paste) and
   `Up`/`Down` walk through your earlier questions. In a full-screen program it is drawn on
   the bottom row.
@@ -39,10 +45,9 @@ WezTerm — see `LICENSE.md`.
   placed at your prompt and not entered: `Enter` runs it, you may change it first, and
   `Ctrl+C` (or clearing the line) dismisses it — a dimmed hint beside it says so, and no
   approval card stands in the way. In *auto* mode the commands the CLI's rules allow are
-  typed and entered without asking. (With a LLeMbas CLI older than 2.0.0-beta.20, manual mode
-  asks in the display before typing: `Ctrl+Shift+Y` allows, `Ctrl+Shift+J` denies, from your
-  own pane.) Whatever else LLeMbas asks — a question, a permission for a tool that is not
-  the shell — stands at your cursor's row with the keys that answer it, until it is answered.
+  typed and entered without asking. Whatever else LLeMbas asks — a question, a permission for
+  a tool that is not the shell — stands at your cursor's row with the keys that answer it
+  (`Ctrl+Shift+Y` allows, `Ctrl+Shift+J` denies, from your own pane), until it is answered.
   There are no file-edit tools here: this is for terminal work, and the CLI or the IDE are a
   key away.
 - **The CLI itself, whole.** `Ctrl+Shift+S` opens `lembas` in a new tab, in the pane's
@@ -79,9 +84,10 @@ WezTerm — see `LICENSE.md`.
 | `Ctrl+Shift+G` | LLeMbas: stop the turn | |
 | | LLeMbas: new conversation | A tab has one conversation, which goes on until you start a new one. |
 | `Ctrl+Shift+D` | LLeMbas: show/hide the display | Hidden, it runs on behind your pane. |
-| | LLeMbas: choose model — here / — everywhere | The terminal's own chat model, from your server's list. |
-| | LLeMbas: choose autocomplete model — here / — everywhere | The terminal's own autocomplete model. |
-| | LLeMbas: choose mode — here / — everywhere | *manual* or *auto*. |
+| `Ctrl+Shift+M` | LLeMbas: choose model — here / — everywhere | The terminal's own chat model, from your server's list. Also from the ask line. |
+| `Ctrl+Alt+M` | LLeMbas: choose autocomplete model — here / — everywhere | The terminal's own autocomplete model. |
+| `Ctrl+Tab` *on the ask line* | LLeMbas: choose mode — here / — everywhere | *manual* or *auto*. The key switches to the other one; anywhere but the ask line `Ctrl+Tab` is the next tab, as always. |
+| `Ctrl+Shift+Alt+P` | | The terminal's command palette, like `Ctrl+Shift+P` — the one of the two that is never handed to LLeMbas IDE (below). |
 | | LLeMbas: display width — here / — everywhere | The display's part of the pane, from the next time it opens. |
 | `Ctrl+Shift+H` | LLeMbas: private pane on/off | Nothing of the pane is passed on, and its commands are not remembered. |
 | | LLeMbas: suggestions on/off — here / — everywhere | |
@@ -94,31 +100,49 @@ WezTerm — see `LICENSE.md`.
 | `Ctrl+Shift+E` | LLeMbas: open LLeMbas IDE here | LLeMbas IDE in a new tab, in the pane's directory. |
 | | LLeMbas: set up (CLI and IDE) | Installs what is missing of the two (below). |
 
+- **LLeMbas IDE has the same keys, and gets them while it is in front.** `Ctrl+Shift+A`,
+  `Ctrl+Tab`, `Ctrl+Shift+M`, `Ctrl+Alt+M`, `Ctrl+Alt+A`, `Ctrl+Shift+I`, `Ctrl+Shift+G`,
+  `Ctrl+Shift+Y`, `Ctrl+Shift+J`, `Ctrl+Alt+Shift+Y`, `Ctrl+Shift+E`, `Ctrl+Shift+D`,
+  `Ctrl+Shift+P`, `Alt+Left` and `Alt+Right` mean the same things in the editor. In a pane
+  where LLeMbas IDE runs, the terminal does not act on them: it sends them on to the editor,
+  told apart from their plain cousins (`Ctrl+Shift+A` is not `Ctrl+A`). The terminal knows by
+  the editor's own word only — LLeMbas IDE sets the pane's user variable `llembas_ide` to `1`
+  while it runs — never by guessing from a process name; and a shell back at its prompt has
+  the keys again even if the editor died without a word. Every other key of the terminal
+  (new tab, copy and paste, splits, `Ctrl+Shift+S`, `Ctrl+Shift+H`) works there as everywhere,
+  the entries of the command palette do too, and the palette itself is on `Ctrl+Shift+Alt+P`.
+  `ide_keys = false` keeps all keys with the terminal.
+- **The keyboard protocol for programs that ask for it.** The built-in configuration turns
+  on `enable_kitty_keyboard`: a program that *asks* for the kitty keyboard protocol (Neovim,
+  and so LLeMbas IDE; some shells and full-screen programs) is then sent keys in that
+  protocol's form, in which modified keys are told apart. A program that does not ask —
+  bash, zsh, most things — gets every key exactly as before. `kitty_keyboard = false`, or
+  `config.enable_kitty_keyboard = false` in your own file, leaves it off.
 - **A quiet window.** With no configuration of your own there is no tab bar while a window has
   one tab; from the second tab on it is a plain line of text at the bottom. Tabs are worked by
   keys either way: `CTRL+SHIFT+T` new, `CTRL+SHIFT+W` close, `CTRL+TAB` / `CTRL+SHIFT+TAB` next
-  and previous, `CTRL+SHIFT+1`…`9` by number. The session bar below sits in that line, so it
+  and previous (`CTRL+TAB` switches the mode instead while you are on the ask line), `CTRL+SHIFT+1`…`9` by number. The session bar below sits in that line, so it
   shows from two tabs on; `config.hide_tab_bar_if_only_one_tab = false` in your own file keeps
   the line always.
 - **Session bar.** The right of the tab bar shows the model, mode, state and how full the
   context is of the conversation in the tab you are in, `AI off` when it is off, and
   `private` for a private pane. A tab in which LLeMbas waits for you is marked with `●`, and
   what it asks is said at the cursor of your pane, with the keys that answer.
-- **Its own everything.** LLeMbas TTY installs beside WezTerm and shares
-  nothing with it: its commands are `llembas-tty`, `llembas-tty-gui` and
-  `llembas-tty-mux-server`, its configuration is
-  `~/.config/llembas-tty/llembas-tty.lua` (or `~/.llembas-tty.lua`), and it
+- **Its own everything.** LLeMbas TERM installs beside WezTerm and shares
+  nothing with it: its commands are `llembas-term`, `llembas-term-gui` and
+  `llembas-term-mux-server`, its configuration is
+  `~/.config/llembas-term/llembas-term.lua` (or `~/.llembas-term.lua`), and it
   neither reads WezTerm's files nor talks to a running WezTerm.
 
 ## Set-up: the CLI and LLeMbas IDE
 
-LLeMbas TTY is the terminal of a set of three: the terminal, the LLeMbas CLI (the engine) and
+LLeMbas TERM is the terminal of a set of three: the terminal, the LLeMbas CLI (the engine) and
 LLeMbas IDE (the editor). The other two are installations of their own — in your home
 directory, updated by themselves (`lembas update`, `llembas-ide update`), and the same whether
 you start them here or anywhere else. The terminal looks for `lembas` and `llembas-ide` on
 your `PATH` and then in `~/.local/bin`.
 
-When one is missing, the palette entry **LLeMbas: set up (CLI and IDE)** — or `llembas-tty-setup`
+When one is missing, the palette entry **LLeMbas: set up (CLI and IDE)** — or `llembas-term-setup`
 in a shell — says which, and asks before installing each. It runs that product's own
 installer from that product's own release, after checking it: the release's `SHA256SUMS` must
 be signed with the LLeMbas release key and the installer must match it. Nothing runs as root
@@ -171,8 +195,8 @@ width. Each is in the command palette twice:
 - **… — here** keeps it for the working directory of the pane you are in;
 - **… — everywhere** keeps it for this machine.
 
-A directory's own value wins over the machine's there. A key (`Ctrl+Shift+I`, or one you gave
-to `model` or `mode`) keeps the choice *here* when this directory already has settings of
+A directory's own value wins over the machine's there. A key (`Ctrl+Shift+I`, `Ctrl+Shift+M`,
+`Ctrl+Alt+M`, `Ctrl+Tab` on the ask line) keeps the choice *here* when this directory already has settings of
 its own, and *everywhere* otherwise; the word shown at your cursor says which. The settings
 of the directory of the pane you are in apply: change directory, or pane, and the
 suggestions, the colours, the autocomplete, the model and mode on the ask line and what the
@@ -190,13 +214,12 @@ from the start. The options in your configuration file are the starting values o
 you set through the terminal wins over the file, until you remove it (*LLeMbas: settings*,
 or `lembas terminal settings set … <key>=default`).
 
-With a LLeMbas CLI that has no such store (before 2.0.0-beta.20) everything works as before:
-a choice holds until the terminal closes, and the terminal says once that remembering it
-needs a newer CLI.
+With a LLeMbas CLI that is too old for this terminal a choice holds until the terminal
+closes, and the terminal says once that remembering it needs a newer CLI.
 
 **Kept on this machine, sent nowhere:**
 
-- *The command history* behind the suggestions: `~/.local/share/llembas-tty/command-history`,
+- *The command history* behind the suggestions: `~/.local/share/llembas-term/command-history`,
   readable by you alone. One line a command the terminal saw run: when, its exit status, its
   directory, its text. Never kept: a line that starts with a space, a command of several
   lines, a command that was not found, anything from a private pane, and nothing you type
@@ -244,8 +267,14 @@ require('llembas').apply(config, {
     display = { key = 'D', mods = 'CTRL|SHIFT' },
     private = { key = 'H', mods = 'CTRL|SHIFT' },
     ide = { key = 'E', mods = 'CTRL|SHIFT' },
-    ask_screen = false, always = false, new = false, model = false, mode = false,
+    model = { key = 'M', mods = 'CTRL|SHIFT' },      -- the list of chat models
+    ac_model = { key = 'M', mods = 'CTRL|ALT' },     -- the list of autocomplete models
+    mode_next = { key = 'Tab', mods = 'CTRL' },      -- on the ask line: the other mode
+    palette = { key = 'P', mods = 'CTRL|SHIFT|ALT' },  -- the terminal's command palette, once more
+    ask_screen = false, always = false, new = false, mode = false,
   },
+  ide_keys = true,         -- keys LLeMbas IDE has too go to it while it is in front of a pane
+  kitty_keyboard = true,   -- enable_kitty_keyboard, unless your own file sets it
   -- (ai, mode, display.width, suggestions, highlight and autocomplete are starting values:
   --  what you choose in the terminal is remembered and wins - see Settings)
   display = { width = 0.33 },  -- of the pane it opens beside
@@ -278,7 +307,7 @@ looks in `PATH` and does not know your shell's aliases and functions; give it a 
 mark such words.
 
 To have none of it: leave the line out of your file, pass `{ enabled = false }`,
-or start with `llembas-tty -n`.
+or start with `llembas-term -n`.
 
 If your file sets its own right status or tab titles, turn `session_bar` or
 `tab_marker` off, or call `apply` after your own handlers: the terminal uses
@@ -290,22 +319,68 @@ The package installs it for bash through `/etc/profile.d`. For zsh, or after
 unpacking the tarball, add to `~/.zshrc` or `~/.bashrc`:
 
 ```sh
-[ -n "$LLEMBAS_TTY" ] && . /usr/share/llembas-tty/shell/llembas-tty.sh
+[ -n "$LLEMBAS_TERM" ] && . /usr/share/llembas-term/shell/llembas-term.sh
 ```
 
 It marks commands and their output for the terminal (WezTerm's own
 integration script, OSC 133 and OSC 7), writes the pane's status record, and
-does nothing outside LLeMbas TTY. The suggestions and the colours need it: it
+does nothing outside LLeMbas TERM. The suggestions and the colours need it: it
 is how the terminal knows which cells are your command line.
 
-**On another machine**, reached with `ssh` from a pane: copy `llembas-tty.sh` and `wezterm.sh`
-there and source the first from that shell's rc file with `LLEMBAS_TTY` set (for instance
-`[ -n "$SSH_CONNECTION" ] && LLEMBAS_TTY=remote . ~/.llembas-tty.sh`). Suggestions and
+**On another machine**, reached with `ssh` from a pane: copy `llembas-term.sh` and `wezterm.sh`
+there and source the first from that shell's rc file with `LLEMBAS_TERM` set (for instance
+`[ -n "$SSH_CONNECTION" ] && LLEMBAS_TERM=remote . ~/.llembas-term.sh`). Suggestions and
 colours then work there too, drawn by your terminal; whether a command or a path exists is
 not marked, since that is the other machine's to know.
 
 The older autocomplete drawn by the shell itself (zsh shows it, bash completes on
 `Ctrl+X Ctrl+A`) is still there as `autocomplete = 'shell'`.
+
+## Coming from LLeMbas TTY
+
+Up to 1.0.0-beta.5 this terminal was called LLeMbas TTY. Everything that carried that name
+carries the new one: the commands (`llembas-term`, `llembas-term-gui`,
+`llembas-term-mux-server`, `llembas-term-setup`), the package (`llembas-term`), the
+directories (`llembas-term` under `~/.config`, `~/.local/share`, `~/.cache` and the runtime
+directory), the application id (`eu.llembas.term`) and the variables a pane sees
+(`LLEMBAS_TERM`, `LLEMBAS_TERM_PANE`, … — no `LLEMBAS_TTY…` is set any more).
+
+1. **Update the LLeMbas CLI first:** `lembas update`. The engine has to know the terminal by
+   its new name (its terminal contract 4). An older CLI still works on its own, in a tab
+   (`Ctrl+Shift+S`), but cannot be the terminal's display, and the terminal says so.
+2. **Install the new package.** `sudo apt install ./llembas-term_<version>_amd64.deb` removes
+   the `llembas-tty` package in the same step (the new one replaces it). Your desktop's
+   launcher is now *LLeMbas TERM*; a pinned icon of the old one has to be pinned again.
+3. **Change the line in `~/.zshrc`** (or `~/.bashrc`), if you added the one this README used
+   to give. The old line sources a file that is gone, behind a variable that is no longer
+   set, so it silently does nothing — and without it there are no suggestions, colours or
+   status records in zsh. Replace it with:
+
+   ```sh
+   [ -n "$LLEMBAS_TERM" ] && . /usr/share/llembas-term/shell/llembas-term.sh
+   ```
+
+   `llembas-term-setup` prints this line when it finds the old one; it does not edit your
+   files. The same goes for a copy you made on another machine for `ssh`
+   (`LLEMBAS_TERM=remote . ~/.llembas-term.sh`, with the new `llembas-term.sh` copied there).
+
+**Carried over for you, once, at the first start:** the terminal's own command history
+(`command-history`) and the mark that you have chosen settings through the terminal
+(`settings-chosen`), copied from `~/.local/share/llembas-tty/` into
+`~/.local/share/llembas-term/` when that does not exist yet. The old files are left where
+they are, nothing that exists in the new place is written over, and the terminal's log says
+what was copied. Your settings themselves are kept by the CLI and need nothing.
+
+**Your configuration file is read where it is.** While there is no
+`~/.config/llembas-term/llembas-term.lua` (or `~/.llembas-term.lua`), the terminal reads
+`~/.config/llembas-tty/llembas-tty.lua` (or `~/.llembas-tty.lua`), with the modules beside it,
+and tells you once per start to move it. It is not copied or moved for you. When you are
+ready: `mv ~/.config/llembas-tty ~/.config/llembas-term` and rename the file in it to
+`llembas-term.lua`.
+
+Not carried over: the recently used palette entries and emoji, and the old package's
+`/etc/profile.d/llembas-tty.sh`, which stays until `sudo apt purge llembas-tty` and does
+nothing.
 
 ---
 

@@ -15,7 +15,7 @@ use std::io::Write;
 use std::path::Path;
 
 /// The first line of the file.
-pub const HEADER: &str = "# llembas-tty history 1";
+pub const HEADER: &str = "# llembas-term history 1";
 /// The most bytes of one command that are kept.
 pub const MAX_COMMAND_BYTES: usize = 2000;
 /// An exit status that is not known.
@@ -391,7 +391,7 @@ mod tests {
         let text = h.serialize();
         assert_eq!(
             text,
-            "# llembas-tty history 1\n5\t0\t/tmp/with\\ttab\techo a\\\\tb\n1700000000\t2\t/home/user/project\tls\n"
+            "# llembas-term history 1\n5\t0\t/tmp/with\\ttab\techo a\\\\tb\n1700000000\t2\t/home/user/project\tls\n"
         );
         let (back, lines) = History::parse(&text, 10);
         assert_eq!(lines, 3);
@@ -419,7 +419,7 @@ mod tests {
         append(&path, &entry("git status", 0)).unwrap();
         append(&path, &entry("ls", 0)).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.starts_with("# llembas-tty history 1\n"));
+        assert!(text.starts_with("# llembas-term history 1\n"));
         assert_eq!(text.lines().count(), 3);
         #[cfg(unix)]
         {

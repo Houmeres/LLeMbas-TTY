@@ -1,4 +1,4 @@
-//! LLeMbas TTY: remembering a command that ran, for the suggestions.
+//! LLeMbas TERM: remembering a command that ran, for the suggestions.
 //!
 //! The shell integration says that a command ended (the pane's status record,
 //! which the layer reads). The command's text is then read from the pane's

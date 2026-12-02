@@ -280,7 +280,7 @@ pub struct Request {
     /// The autocomplete model chosen in the terminal; empty for the engine's own choice.
     pub model: String,
     pub timeout_ms: u64,
-    /// The terminal's version, as the engine's environment says it (`LLEMBAS_TTY`).
+    /// The terminal's version, as the engine's environment says it (`LLEMBAS_TERM`).
     pub version: String,
     /// Ask the engine to say each of its decisions (`--debug`): only of an
     /// engine that knows the option.
@@ -383,7 +383,7 @@ fn read_some(source: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Rec
 /// and again: when it says no, the engine is stopped.
 ///
 /// The line goes to the engine's standard input, which is then closed (the
-/// engine reads to its end). `LLEMBAS_TTY` is set, as in every pane. What
+/// engine reads to its end). `LLEMBAS_TERM` is set, as in every pane. What
 /// the engine writes to its standard error is kept: it is the sentence that
 /// says why there is no suggestion.
 pub fn run(req: &Request, wanted: &dyn Fn() -> bool) -> Outcome {
@@ -403,7 +403,7 @@ fn run_inner(req: &Request, wanted: &dyn Fn() -> bool, decisions: &mut Vec<Strin
     let mut command = Command::new(&req.cli);
     command
         .args(args(req))
-        .env("LLEMBAS_TTY", &req.version)
+        .env("LLEMBAS_TERM", &req.version)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -855,12 +855,12 @@ mod tests {
         let always = || true;
 
         // 1. What the engine is given: its arguments one by one, the line on
-        //    its standard input and then the end of it, LLEMBAS_TTY.
+        //    its standard input and then the end of it, LLEMBAS_TERM.
         let recorder = stand_in(
             "lembas-records",
             &format!(
                 "d='{}'\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"$d/argv\"\n\
-                 cat > \"$d/stdin\"\nprintf '%s' \"${{LLEMBAS_TTY-unset}}\" > \"$d/env\"\n\
+                 cat > \"$d/stdin\"\nprintf '%s' \"${{LLEMBAS_TERM-unset}}\" > \"$d/env\"\n\
                  printf 'git checkout main\\n'",
                 dir.display()
             ),

@@ -1,13 +1,14 @@
-# LLeMbas TTY's own workflow: the one workflow in this repository that is ours. Every other
+# LLeMbas TERM's own workflow: the one workflow in this repository that is ours. Every other
 # file in this directory is WezTerm's, kept untouched so that merging upstream stays cheap; on
 # our repository those are switched off in the Actions settings (llembas/README.md says how).
 #
 # On every push to main and dev, on a pull request, and by hand: the hygiene check, the LLeMbas
 # layer's tests, a release build for Linux x86-64, the config crate's tests, a headless smoke
-# test of what was built, and the packages (kept as a build artefact).
+# test of what was built, the keys pressed in a real window on a display of its own, and the
+# packages (kept as a build artefact), installed over the last package of the earlier name.
 # On a signed tag vX.Y.Z or vX.Y.Z-beta.N: the same, and then the GitHub Release with the
 # packages, SHA256SUMS and the tag message as its notes.
-name: llembas-tty
+name: llembas-term
 on:
   push:
     # round/**: a branch on which a round of work is built before it is merged into dev
@@ -20,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: llembas-tty-${{ github.ref }}
+  group: llembas-term-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
@@ -51,7 +52,7 @@ jobs:
       - name: Tools for the checks
         run: |
           sudo apt-get update
-          sudo apt-get install -y lua5.4 luajit zsh shellcheck yamllint desktop-file-utils appstream
+          sudo apt-get install -y lua5.4 luajit zsh shellcheck yamllint desktop-file-utils appstream xvfb xdotool
       - name: The LLeMbas layer's tests (Lua 5.4 and LuaJIT)
         run: scripts/test-lua.sh --all
       - name: The shell integration's status record (bash and zsh, each on a terminal of its own)
@@ -59,12 +60,12 @@ jobs:
       - name: Shell scripts, the workflow, the desktop file
         run: |
           shellcheck scripts/*.sh llembas/packaging/*.sh llembas/tests/*.sh llembas/ci/*.sh \
-            llembas/shell/llembas-tty.sh llembas/shell/autocomplete.bash llembas/setup/llembas-tty-setup
+            llembas/shell/llembas-term.sh llembas/shell/autocomplete.bash llembas/setup/llembas-term-setup
           zsh -n llembas/shell/autocomplete.zsh
-          zsh -n llembas/shell/llembas-tty.sh
-          yamllint -d '{extends: default, rules: {line-length: disable, document-start: disable, truthy: disable}}' .github/workflows/llembas-tty.yml
-          desktop-file-validate llembas/packaging/eu.llembas.tty.desktop
-          appstreamcli validate --no-net llembas/packaging/eu.llembas.tty.appdata.xml || true
+          zsh -n llembas/shell/llembas-term.sh
+          yamllint -d '{extends: default, rules: {line-length: disable, document-start: disable, truthy: disable}}' .github/workflows/llembas-term.yml
+          desktop-file-validate llembas/packaging/eu.llembas.term.desktop
+          appstreamcli validate --no-net llembas/packaging/eu.llembas.term.appdata.xml || true
       - name: System libraries
         run: env CI=yes ./get-deps
       - uses: actions-rust-lang/setup-rust-toolchain@v1
@@ -84,33 +85,64 @@ jobs:
         run: llembas/ci/cargo-annotated.sh build --release --locked -p wezterm -p wezterm-gui -p wezterm-mux-server
       - name: The binaries carry our names
         run: |
-          ls -l target/release/llembas-tty target/release/llembas-tty-gui target/release/llembas-tty-mux-server
-          target/release/llembas-tty --version
+          ls -l target/release/llembas-term target/release/llembas-term-gui target/release/llembas-term-mux-server
+          target/release/llembas-term --version
       - name: Tests of the configuration crate (where the layer is built in)
         run: llembas/ci/cargo-annotated.sh test --release --locked -p config
       - name: Smoke test, headless
         run: llembas/tests/smoke.sh target/release
+      - name: Keys pressed in a real window (Xvfb) reach LLeMbas IDE's pane told apart
+        # Not a gate: a runner without a software OpenGL cannot make the window at all, and
+        # says so (status 2). What it found is an annotation on the run either way.
+        continue-on-error: true
+        run: llembas/tests/keys-gui.sh target/release
       - name: Package (.deb and tarball)
         run: llembas/packaging/package.sh target dist
       - name: The .deb installs, runs and is removed cleanly
         run: |
-          sudo apt-get install -y ./dist/llembas-tty_*.deb
+          sudo apt-get install -y ./dist/llembas-term_*.deb
+          llembas-term --version
+          test ! -e /usr/lib/llembas-term/lembas
+          llembas-term-setup --dry-run
+          llembas/tests/smoke.sh /usr/lib/llembas-term
+          sudo apt-get remove -y llembas-term
+          test ! -e /usr/bin/llembas-term
+      - name: The .deb takes the place of the package of the earlier name (llembas-tty 1.0.0-beta.5)
+        run: |
+          old=llembas-tty_1.0.0-beta.5_amd64.deb
+          mkdir -p upgrade
+          curl -fsSL --retry 3 -o "upgrade/$old" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v1.0.0-beta.5/$old"
+          sudo apt-get install -y "./upgrade/$old"
           llembas-tty --version
-          test ! -e /usr/lib/llembas-tty/lembas
-          llembas-tty-setup --dry-run
-          llembas/tests/smoke.sh /usr/lib/llembas-tty
-          sudo apt-get remove -y llembas-tty
+          sudo apt-get install -y ./dist/llembas-term_*.deb
+          # the old package is gone (at most its /etc/profile.d file is left, until purged) ...
+          state="$(dpkg-query -W -f='${db:Status-Abbrev}' llembas-tty 2>/dev/null || true)"
+          case "$state" in ii*) echo "::error title=upgrade::llembas-tty is still installed ($state)"; exit 1 ;; esac
+          for f in /usr/bin/llembas-tty /usr/bin/llembas-tty-gui /usr/bin/llembas-tty-mux-server /usr/bin/llembas-tty-setup /usr/lib/llembas-tty /usr/share/llembas-tty; do
+            if [ -e "$f" ]; then echo "::error title=upgrade::$f is still there after the upgrade"; exit 1; fi
+          done
+          # ... and the new one is whole and runs
+          dpkg-query -W -f='${db:Status-Abbrev} ${Package} ${Version}\n' llembas-term
+          llembas-term --version
+          llembas-term-mux-server --version
+          llembas-term-gui --version
+          llembas-term-setup --dry-run
+          llembas/tests/smoke.sh /usr/lib/llembas-term
+          sudo apt-get purge -y llembas-term
+          sudo dpkg --purge llembas-tty
+          test ! -e /etc/profile.d/llembas-tty.sh
+          test ! -e /etc/profile.d/llembas-term.sh
       - name: SHA256SUMS
         run: |
           cd dist
           version="$(tr -d '[:space:]' < ../VERSION)"
           # Written beside the folder first: inside it, the glob would list SHA256SUMS itself.
-          { echo "# llembas-tty $version"; sha256sum -- *; } > ../SHA256SUMS
+          { echo "# llembas-term $version"; sha256sum -- *; } > ../SHA256SUMS
           mv ../SHA256SUMS .
           cat SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: llembas-tty-linux-x86_64
+          name: llembas-term-linux-x86_64
           path: dist/*
           retention-days: 14
       - name: Publish the GitHub Release
@@ -128,4 +160,4 @@ jobs:
           pre=()
           case "$version" in *-*) pre=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag "${pre[@]}" \
-            --title "LLeMbas TTY $version" --notes-file notes.md dist/*
+            --title "LLeMbas TERM $version" --notes-file notes.md dist/*

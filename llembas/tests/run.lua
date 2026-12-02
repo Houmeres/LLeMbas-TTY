@@ -1,4 +1,4 @@
--- LLeMbas TTY: tests of the LLeMbas layer, without a terminal.
+-- LLeMbas TERM: tests of the LLeMbas layer, without a terminal.
 --
 --   scripts/test-lua.sh        (finds a Lua and gives this a scratch directory)
 --
@@ -149,7 +149,13 @@ test('options: defaults', function()
   eq(o.keys.ask.mods, 'CTRL|SHIFT', 'ask mods')
   eq(o.keys.cli.key, 'S', 'the CLI key')
   eq(o.keys.ai.key, 'I', 'the switch')
-  eq(o.keys.model, false, 'the model list has no key until given one')
+  eq(o.keys.model.key .. ' ' .. o.keys.model.mods, 'M CTRL|SHIFT', 'the list of chat models')
+  eq(o.keys.ac_model.key .. ' ' .. o.keys.ac_model.mods, 'M CTRL|ALT', 'the list of autocomplete models')
+  eq(o.keys.mode_next.key .. ' ' .. o.keys.mode_next.mods, 'Tab CTRL', 'the other mode, on the ask line')
+  eq(o.keys.palette.mods, 'CTRL|SHIFT|ALT', "the terminal's palette on a chord of its own")
+  eq(o.keys.mode, false, 'the list of modes has no key until given one')
+  eq(o.ide_keys, true, 'keys LLeMbas IDE has too are handed to it')
+  eq(o.kitty_keyboard, true, 'a program that asks for the keyboard protocol gets it')
   eq(o.display.width, 0.33, 'a third')
   eq(o.mode, 'manual', 'mode')
   eq(o.context.blocks, 5, 'blocks')
@@ -465,8 +471,8 @@ test('question_text and context_command', function()
   eq(core.question_text '', '', 'empty')
   check(#core.question_text(string.rep('q', 100000)) <= 16384, 'capped')
   eq(
-    core.context_command '/run/user/1000/llembas-tty/context-1-ab.json',
-    '/terminal-context /run/user/1000/llembas-tty/context-1-ab.json',
+    core.context_command '/run/user/1000/llembas-term/context-1-ab.json',
+    '/terminal-context /run/user/1000/llembas-term/context-1-ab.json',
     'command'
   )
   eq(core.context_command '/x\r/quit', '/terminal-context /x /quit', 'no line break can be smuggled in')
@@ -513,17 +519,31 @@ end)
 test('the CLI says what it can do', function()
   local info = core.cli_info {
     name = 'lembas',
-    version = '2.0.0-beta.19',
-    terminal_contract = 2,
+    version = '2.0.0-beta.21',
+    terminal_contract = 4,
     capabilities = { 'terminal_state', 'terminal_surface', 'terminal_models', 7 },
   }
-  eq(info.version, '2.0.0-beta.19', 'version')
+  eq(info.version, '2.0.0-beta.21', 'version')
   eq(core.cli_has(info, 'display'), true, 'the display')
   eq(core.cli_has(info, 'models'), true, 'the models')
+  eq(core.cli_before_contract(info), false, 'of the contract that knows the terminal by its name')
   local old = core.cli_info { version = '2.0.0-beta.18', terminal_contract = 1, capabilities = { 'terminal_state' } }
   eq(core.cli_has(old, 'display'), false, 'a CLI of the first contract has no display')
-  local half = core.cli_info { version = 'x', terminal_contract = 2, capabilities = { 'terminal_models' } }
+  local half = core.cli_info { version = 'x', terminal_contract = 4, capabilities = { 'terminal_models' } }
   eq(core.cli_has(half, 'display'), false, 'decided by the part named, not by the contract alone')
+  -- an engine from before the rename has every part and still is not it: it
+  -- does not know the terminal by its new name
+  local before = core.cli_info {
+    version = '2.0.0-beta.20',
+    terminal_contract = 3,
+    capabilities = { 'terminal_surface', 'terminal_models', 'terminal_settings', 'terminal_placed' },
+  }
+  for _, part in ipairs { 'display', 'models', 'settings', 'placed' } do
+    eq(core.cli_has(before, part), false, 'contract 3 has no ' .. part .. ' for this terminal')
+  end
+  eq(core.cli_before_contract(before), true, 'and that is known to be why')
+  eq(core.cli_before_contract(nil), false, 'a CLI that says nothing of itself is not that')
+  eq(core.CONTRACT, 4, 'the contract of the names')
   eq(core.cli_info '2.0.0-beta.17', nil, 'plain text is not that')
   eq(core.cli_info { version = '2.0.0' }, nil, 'no list of parts')
   eq(core.cli_has(nil, 'display'), false, 'nil')
@@ -595,7 +615,7 @@ test('the terminal\'s two models', function()
 end)
 
 test('status records', function()
-  local text = 'llembas-tty-status=1\nid=4242.1700000000\nseq=17\nstate=prompt\nexit=2\nran=1\ntime=1700000123\nshell=zsh\npid=4242\ncwd=/home/user/my project\nfuture=x\n'
+  local text = 'llembas-term-status=1\nid=4242.1700000000\nseq=17\nstate=prompt\nexit=2\nran=1\ntime=1700000123\nshell=zsh\npid=4242\ncwd=/home/user/my project\nfuture=x\n'
   local r = core.parse_status(text)
   eq(r.id, '4242.1700000000', 'id')
   eq(r.seq, 17, 'seq')
@@ -606,44 +626,44 @@ test('status records', function()
   eq(r.shell, 'zsh', 'shell')
   eq(
     core.status_text(r),
-    'llembas-tty-status=1\nid=4242.1700000000\nseq=17\nstate=prompt\nexit=2\nran=1\ntime=1700000123\nshell=zsh\nvia=uservar\ncwd=/home/user/my project\n',
+    'llembas-term-status=1\nid=4242.1700000000\nseq=17\nstate=prompt\nexit=2\nran=1\ntime=1700000123\nshell=zsh\nvia=uservar\ncwd=/home/user/my project\n',
     'as the terminal writes it: no process id, and said to have come by variable'
   )
-  eq(core.parse_status('llembas-tty-status=1\nid=a\nseq=1\n').state, 'prompt', 'state absent: at the prompt')
-  eq(core.parse_status('llembas-tty-status=1\nid=a\nseq=1\n').exit, nil, 'no exit before the first command')
-  eq(core.parse_status('llembas-tty-status=1\nid=a\nseq=1\nstate=running\n').state, 'running', 'running')
-  eq(core.parse_status('llembas-tty-status=1\r\nid=a\r\nseq=1\r\n').id, 'a', 'line ends of another kind')
-  eq(core.parse_status('llembas-tty-status=1\nid=a\nseq=1\ncwd=/x\27]0;t\7y\n').cwd, '/x]0;ty', 'no escape sequence survives')
-  eq(core.parse_status 'llembas-tty-status=2\nid=a\nseq=1\n', nil, 'another version')
+  eq(core.parse_status('llembas-term-status=1\nid=a\nseq=1\n').state, 'prompt', 'state absent: at the prompt')
+  eq(core.parse_status('llembas-term-status=1\nid=a\nseq=1\n').exit, nil, 'no exit before the first command')
+  eq(core.parse_status('llembas-term-status=1\nid=a\nseq=1\nstate=running\n').state, 'running', 'running')
+  eq(core.parse_status('llembas-term-status=1\r\nid=a\r\nseq=1\r\n').id, 'a', 'line ends of another kind')
+  eq(core.parse_status('llembas-term-status=1\nid=a\nseq=1\ncwd=/x\27]0;t\7y\n').cwd, '/x]0;ty', 'no escape sequence survives')
+  eq(core.parse_status 'llembas-term-status=2\nid=a\nseq=1\n', nil, 'another version')
   eq(core.parse_status 'id=a\nseq=1\n', nil, 'no first line')
-  eq(core.parse_status 'llembas-tty-status=1\nseq=1\n', nil, 'no id')
-  eq(core.parse_status 'llembas-tty-status=1\nid=a b\nseq=1\n', nil, 'an id of two words')
-  eq(core.parse_status 'llembas-tty-status=1\nid=a\nseq=x\n', nil, 'seq not a number')
-  eq(core.parse_status 'llembas-tty-status=1\nid=a\nseq=1\nstate=odd\n', nil, 'a state there is none of')
-  eq(core.parse_status 'llembas-tty-status=1\nid=a\nseq=1\nnonsense\n', nil, 'a line with no =')
-  eq(core.parse_status('llembas-tty-status=1\nid=a\nseq=1\ncwd=' .. string.rep('x', 2000) .. '\n'), nil, 'a value too long')
+  eq(core.parse_status 'llembas-term-status=1\nseq=1\n', nil, 'no id')
+  eq(core.parse_status 'llembas-term-status=1\nid=a b\nseq=1\n', nil, 'an id of two words')
+  eq(core.parse_status 'llembas-term-status=1\nid=a\nseq=x\n', nil, 'seq not a number')
+  eq(core.parse_status 'llembas-term-status=1\nid=a\nseq=1\nstate=odd\n', nil, 'a state there is none of')
+  eq(core.parse_status 'llembas-term-status=1\nid=a\nseq=1\nnonsense\n', nil, 'a line with no =')
+  eq(core.parse_status('llembas-term-status=1\nid=a\nseq=1\ncwd=' .. string.rep('x', 2000) .. '\n'), nil, 'a value too long')
   eq(core.parse_status(string.rep('x', 5000)), nil, 'too much')
   eq(core.parse_status(nil), nil, 'nil')
-  eq(core.parse_status('llembas-tty-status=1\nid=a\nseq=1\nexit=999\n').exit, nil, 'an exit status there is none of')
+  eq(core.parse_status('llembas-term-status=1\nid=a\nseq=1\nexit=999\n').exit, nil, 'an exit status there is none of')
   eq(core.same_status(r, core.parse_status(text)), true, 'the same moment')
-  eq(core.same_status(r, core.parse_status 'llembas-tty-status=1\nid=4242.1700000000\nseq=18\n'), false, 'a later one')
+  eq(core.same_status(r, core.parse_status 'llembas-term-status=1\nid=4242.1700000000\nseq=18\n'), false, 'a later one')
   eq(core.same_status(nil, r), false, 'none')
   local function env(t)
     return function(name)
       return t[name]
     end
   end
-  eq(core.status_dir(env { LLEMBAS_TTY_STATUS_DIR = '/s', XDG_RUNTIME_DIR = '/r' }, '/h'), '/s', 'named')
-  eq(core.status_dir(env { LLEMBAS_TTY_STATUS_DIR = 'rel', XDG_RUNTIME_DIR = '/r' }, '/h'), '/r/llembas-tty', 'runtime')
-  eq(core.status_dir(env { XDG_STATE_HOME = '/st' }, '/h'), '/st/llembas-tty', 'state')
-  eq(core.status_dir(env {}, '/h'), '/h/.local/state/llembas-tty', 'home')
+  eq(core.status_dir(env { LLEMBAS_TERM_STATUS_DIR = '/s', XDG_RUNTIME_DIR = '/r' }, '/h'), '/s', 'named')
+  eq(core.status_dir(env { LLEMBAS_TERM_STATUS_DIR = 'rel', XDG_RUNTIME_DIR = '/r' }, '/h'), '/r/llembas-term', 'runtime')
+  eq(core.status_dir(env { XDG_STATE_HOME = '/st' }, '/h'), '/st/llembas-term', 'state')
+  eq(core.status_dir(env {}, '/h'), '/h/.local/state/llembas-term', 'home')
   eq(core.status_dir(env {}, nil), nil, 'nowhere')
   eq(core.status_file_name(12), 'pane-12.status', 'the file')
-  eq(core.status_dir_of('/r/llembas-tty', 4242), '/r/llembas-tty/status-4242', 'of one run of the terminal')
-  eq(core.status_dir_of('/r/llembas-tty', nil), '/r/llembas-tty', 'when it does not know its own process')
-  eq(core.status_dir_pid '/r/llembas-tty/status-4242', 4242, 'whose it is')
-  eq(core.status_dir_pid '/r/llembas-tty/sock', nil, 'any other name is not one')
-  eq(core.status_dir_pid '/r/llembas-tty/status-x', nil, 'nor this')
+  eq(core.status_dir_of('/r/llembas-term', 4242), '/r/llembas-term/status-4242', 'of one run of the terminal')
+  eq(core.status_dir_of('/r/llembas-term', nil), '/r/llembas-term', 'when it does not know its own process')
+  eq(core.status_dir_pid '/r/llembas-term/status-4242', 4242, 'whose it is')
+  eq(core.status_dir_pid '/r/llembas-term/sock', nil, 'any other name is not one')
+  eq(core.status_dir_pid '/r/llembas-term/status-x', nil, 'nor this')
 end)
 
 ----------------------------------------------------------------------------
@@ -677,7 +697,7 @@ end
 local function with_cli(dir)
   write_file(dir .. '/bin/lembas', '#!/bin/sh\n')
   env.PATH = dir .. '/bin'
-  env.LLEMBAS_TTY_UNIX_SOCKET = dir .. '/run/gui-sock-1'
+  env.LLEMBAS_TERM_UNIX_SOCKET = dir .. '/run/gui-sock-1'
   env.XDG_RUNTIME_DIR = false
 end
 
@@ -693,8 +713,8 @@ local function json_parse(text)
 end
 JSON['INFO2'] = {
   name = 'lembas',
-  version = '2.0.0-beta.19',
-  terminal_contract = 2,
+  version = '2.0.0-beta.21',
+  terminal_contract = 4,
   capabilities = { 'terminal_state', 'terminal_context', 'terminal_tools', 'complete_shell', 'terminal_surface', 'terminal_await', 'terminal_models' },
 }
 JSON['MODELS'] = {
@@ -769,16 +789,34 @@ test('apply: keys, events, and nothing else happens', function()
   local dir = fresh_dir 'apply'
   with_cli(dir)
   local _, w, config = new_layer(nil, nil, { keys = { { key = 'x', mods = 'CTRL', action = 'mine' } } })
-  eq(#config.keys, 10, 'nine keys added to the one that was there')
+  eq(#config.keys, 15, 'fourteen keys added to the one that was there')
   eq(config.keys[1].action, 'mine', "the person's own key stays first")
   eq(config.keys[2].key, 'A', 'ask')
   eq(config.keys[2].action.action, 'EmitEvent', 'an event')
-  eq(config.keys[2].action.args, 'llembas-ask', 'ask event')
-  eq(config.keys[3].action.args, 'llembas-cli', 'the CLI whole')
-  eq(config.keys[4].action.args, 'llembas-ai', 'the switch')
+  eq(config.keys[2].action.args, 'llembas-ask-key', 'ask: a chord LLeMbas IDE has too, so through the event that decides')
+  eq(config.keys[3].action.args, 'llembas-cli', 'the CLI whole: the terminal\'s alone')
+  eq(config.keys[4].action.args, 'llembas-ai-key', 'the switch')
+  local bound = {}
+  for _, k in ipairs(config.keys) do
+    if type(k.action) == 'table' then
+      bound[k.mods .. '+' .. k.key] = k.action.args
+    end
+  end
+  eq(bound['CTRL|SHIFT+M'], 'llembas-model-key', 'the list of chat models')
+  eq(bound['CTRL|ALT+M'], 'llembas-autocomplete-model-key', 'the list of autocomplete models')
+  eq(bound['CTRL+Tab'], 'llembas-mode-next-key', 'the other mode')
+  eq(bound['CTRL|SHIFT|ALT+P'], 'llembas-palette', "the terminal's palette, never handed on")
+  eq(bound['CTRL|SHIFT+P'], 'llembas-pass-ctrl-shift-p', 'the palette chord is the IDE\'s while it is in front')
+  eq(bound['CTRL|SHIFT+H'], 'llembas-private', 'a key the IDE does not have stays plain')
+  eq(config.enable_kitty_keyboard, true, 'the keyboard protocol for a program that asks')
+  for _, k in ipairs(config.keys) do
+    if type(k.action) == 'table' then
+      check(w.handlers[k.action.args] ~= nil, 'a handler behind ' .. k.action.args)
+    end
+  end
   eq(#w.spawned, 0, 'no process started by applying')
-  check(config.set_environment_variables.LLEMBAS_TTY_STATUS_DIR:sub(1, 1) == '/', 'every pane is told where the status records are')
-  eq(next(config.set_environment_variables, 'LLEMBAS_TTY_STATUS_DIR'), nil, 'and nothing else is put in its environment')
+  check(config.set_environment_variables.LLEMBAS_TERM_STATUS_DIR:sub(1, 1) == '/', 'every pane is told where the status records are')
+  eq(next(config.set_environment_variables, 'LLEMBAS_TERM_STATUS_DIR'), nil, 'and nothing else is put in its environment')
   for _, name in ipairs { 'update-status', 'format-tab-title', 'augment-command-palette', 'user-var-changed', 'llembas-ask', 'llembas-ai' } do
     check(w.handlers[name] ~= nil, 'handler for ' .. name)
   end
@@ -818,9 +856,26 @@ test('apply: everything can be turned off', function()
     session_bar = false,
     tab_marker = false,
     palette = false,
-    keys = { ask = false, cli = false, ai = false, approve = false, deny = false, stop = false, display = false, private = false, ide = false },
+    ide_keys = false,
+    kitty_keyboard = false,
+    keys = {
+      ask = false,
+      cli = false,
+      ai = false,
+      approve = false,
+      deny = false,
+      stop = false,
+      display = false,
+      private = false,
+      ide = false,
+      model = false,
+      ac_model = false,
+      mode_next = false,
+      palette = false,
+    },
   })
   eq(#config2.keys, 0, 'no keys')
+  eq(config2.enable_kitty_keyboard, nil, 'and the keyboard protocol is left as the terminal has it')
   local win_off, pane_off = fake.window(), fake.pane { id = 1 }
   fake.tab { pane_off }
   w2.emit('update-status', win_off, pane_off)
@@ -854,15 +909,15 @@ test('apply: autocomplete exports the switch for the shell integration', functio
   local dir = fresh_dir 'ac'
   with_cli(dir)
   local _, w, config = layer({}, { autocomplete = 'shell' }, { set_environment_variables = { MINE = '1' } })
-  eq(config.set_environment_variables.LLEMBAS_TTY_AUTOCOMPLETE, '1', 'switch')
-  eq(config.set_environment_variables.LLEMBAS_TTY_CLI, dir .. '/bin/lembas', 'the CLI found')
+  eq(config.set_environment_variables.LLEMBAS_TERM_AUTOCOMPLETE, '1', 'switch')
+  eq(config.set_environment_variables.LLEMBAS_TERM_CLI, dir .. '/bin/lembas', 'the CLI found')
   eq(config.set_environment_variables.MINE, '1', "the person's own stays")
   eq(#w.spawned, 0, 'still no process')
   local l2, _, config2 = layer({}, { autocomplete = 'shell', ai = false })
-  eq(config2.set_environment_variables.LLEMBAS_TTY_AUTOCOMPLETE, nil, 'AI off: not exported')
+  eq(config2.set_environment_variables.LLEMBAS_TERM_AUTOCOMPLETE, nil, 'AI off: not exported')
   eq(l2.is_on 'autocomplete', false, "the shell's own is not the terminal's")
   local _, _, config3 = layer({}, { autocomplete = true })
-  eq(config3.set_environment_variables.LLEMBAS_TTY_AUTOCOMPLETE, nil, 'drawn by the terminal: the shell integration stays out of it')
+  eq(config3.set_environment_variables.LLEMBAS_TERM_AUTOCOMPLETE, nil, 'drawn by the terminal: the shell integration stays out of it')
   local _, w4 = layer({}, { autocomplete = 'zsh' })
   check(#w4.logs == 1, 'anything else is a mistake, said')
 end)
@@ -1220,13 +1275,13 @@ end)
 test('missing CLI: said clearly, never silently', function()
   local dir = fresh_dir 'nocli'
   env.PATH = dir .. '/bin'
-  env.LLEMBAS_TTY_UNIX_SOCKET = dir .. '/run/gui-sock-1'
+  env.LLEMBAS_TERM_UNIX_SOCKET = dir .. '/run/gui-sock-1'
   local _, w = layer {}
   local win, pane = fake.window(), fake.pane { zones = ZONES }
   w.emit('llembas-ask-line', win, pane, 'q')
   eq(#win.actions, 1, 'a message')
   check(described(win):find('LLeMbas: set up (CLI and IDE)', 1, true), 'names the set-up entry')
-  check(described(win):find('llembas-tty-setup', 1, true), 'and the command')
+  check(described(win):find('llembas-term-setup', 1, true), 'and the command')
   eq(pane.read_zones, nil, 'nothing read')
   eq(#w.spawned, 0, 'nothing started')
   w.emit('llembas-cli', win, pane)
@@ -1373,23 +1428,23 @@ test('manual mode: a command placed at the prompt, and a hint that covers nothin
   -- the hint belongs to one prompt: when the shell says the command runs, it is over at
   -- once, whenever the display comes to say so
   local function record(seq, state)
-    return string.format('llembas-tty-status=1\nid=7.1\nseq=%d\nstate=%s\n', seq, state)
+    return string.format('llembas-term-status=1\nid=7.1\nseq=%d\nstate=%s\n', seq, state)
   end
-  w.emit('user-var-changed', win, pane, 'llembas_tty_status', record(3, 'prompt'))
+  w.emit('user-var-changed', win, pane, 'llembas_term_status', record(3, 'prompt'))
   display.vars.lembas_state = 'asking'
   display.vars.lembas_ask = 'placed make test'
   w.emit('user-var-changed', win, display, 'lembas_ask', 'placed make test')
   eq(native.last 'hint'[3], 'Enter runs  ·  edit freely  ·  Ctrl+C dismisses', 'placed again: shown again')
   w.emit('update-status', win, pane)
   eq(native.last 'hint'[3], 'Enter runs  ·  edit freely  ·  Ctrl+C dismisses', 'it stands while the prompt does')
-  w.emit('user-var-changed', win, pane, 'llembas_tty_status', record(3, 'running'))
+  w.emit('user-var-changed', win, pane, 'llembas_term_status', record(3, 'running'))
   eq(native.last 'hint'[3], nil, 'Enter was pressed: gone, though the display still says placed')
   w.emit('update-status', win, pane)
   eq(native.last 'hint'[3], nil, 'and it stays gone')
   -- left at the prompt after the wait: the hint stays, and a new question goes through
   display.vars.lembas_ask = ''
   w.emit('user-var-changed', win, display, 'lembas_ask', '')
-  w.emit('user-var-changed', win, pane, 'llembas_tty_status', record(4, 'prompt'))
+  w.emit('user-var-changed', win, pane, 'llembas_term_status', record(4, 'prompt'))
   display.vars.lembas_ask = 'placed make lint'
   display.vars.lembas_state = 'idle'
   w.emit('user-var-changed', win, display, 'lembas_ask', 'placed make lint')
@@ -1403,11 +1458,11 @@ test('manual mode: a command placed at the prompt, and a hint that covers nothin
   eq(core.parse_ask('placedx y z'), nil, 'another word is not it')
 end)
 
--- A CLI with the store of the terminal's settings (contract 3).
+-- A CLI with the store of the terminal's settings.
 JSON['INFO3'] = {
   name = 'lembas',
-  version = '2.0.0-beta.20',
-  terminal_contract = 3,
+  version = '2.0.0-beta.21',
+  terminal_contract = 4,
   capabilities = { 'terminal_surface', 'terminal_models', 'terminal_settings', 'terminal_placed' },
 }
 -- nothing chosen anywhere
@@ -1501,11 +1556,11 @@ test('settings: what the store says, as the layer keeps it', function()
   eq(core.settings_set_args('lembas', 'here', '/d', 'mode', 'edit'), nil, 'not a value: nothing to run')
   eq(core.settings_set_args('lembas', 'here', '/d', 'nonsense', 'x'), nil, 'not a setting')
   eq(table.concat(core.settings_forget_args('lembas', '/d'), ' '), 'lembas terminal settings forget --cwd /d --json', 'forget')
-  -- the capability: named, and of contract 3
+  -- the capability: named, and of the contract
   check(core.cli_has(core.cli_info(JSON['INFO3']), 'settings'), 'a CLI with the store')
   check(core.cli_has(core.cli_info(JSON['INFO3']), 'placed'), 'and with placing')
   check(not core.cli_has(core.cli_info(JSON['INFO2']), 'settings'), 'a CLI without')
-  local named_early = core.cli_info { version = 'x', terminal_contract = 2, capabilities = { 'terminal_settings' } }
+  local named_early = core.cli_info { version = 'x', terminal_contract = 3, capabilities = { 'terminal_settings' } }
   check(not core.cli_has(named_early, 'settings'), 'the name alone, under an older contract, is not it')
   -- whose machine a directory is on
   check(core.same_host('', 'workstation'), 'no host')
@@ -1526,7 +1581,7 @@ test('settings: nothing is read until the first key of LLeMbas', function()
   win.active = pane
   eq(#w.spawned, 0, 'applying starts nothing')
   w.emit('update-status', win, pane)
-  w.emit('user-var-changed', win, pane, 'llembas_tty_status', 'llembas-tty-status=1\nid=1.1\nseq=1\nstate=prompt\ncwd=/home/u/proj\n')
+  w.emit('user-var-changed', win, pane, 'llembas_term_status', 'llembas-term-status=1\nid=1.1\nseq=1\nstate=prompt\ncwd=/home/u/proj\n')
   eq(spawned(w, '--version --json') + spawned(w, 'terminal settings --cwd /home/u/proj --json'), 0, 'a prompt and a look start nothing either')
   eq(l.is_on 'suggestions', true, 'the options hold')
   -- the first key of LLeMbas: the settings of the pane's directory are read and apply
@@ -1564,12 +1619,12 @@ test('settings: chosen before, they hold from the first prompt, and follow the d
   fake.tab { pane }
   win.active = pane
   eq(#w.spawned, 0, 'applying starts nothing')
-  w.emit('user-var-changed', win, pane, 'llembas_tty_status', 'llembas-tty-status=1\nid=1.1\nseq=1\nstate=prompt\ncwd=/home/u/proj\n')
+  w.emit('user-var-changed', win, pane, 'llembas_term_status', 'llembas-term-status=1\nid=1.1\nseq=1\nstate=prompt\ncwd=/home/u/proj\n')
   eq(l.is_on 'suggestions', false, 'from the first prompt on')
   eq(l.value 'mode', 'auto', "the directory's mode")
   -- cd: the next prompt is in another directory
   pane.spec.cwd = 'file://workstation/home/u/other'
-  w.emit('user-var-changed', win, pane, 'llembas_tty_status', 'llembas-tty-status=1\nid=1.1\nseq=2\nstate=prompt\ncwd=/home/u/other\n')
+  w.emit('user-var-changed', win, pane, 'llembas_term_status', 'llembas-term-status=1\nid=1.1\nseq=2\nstate=prompt\ncwd=/home/u/other\n')
   eq(l.is_on 'suggestions', true, 'the other directory has none of its own')
   eq(l.value 'mode', 'manual', 'the option, where the store has no value')
   eq(native.last 'configure'[2].suggestions, true, 'the terminal is told')
@@ -1581,7 +1636,7 @@ test('settings: chosen before, they hold from the first prompt, and follow the d
   -- a prompt of a pane the person is not in changes nothing
   local beside = fake.pane { id = 2, cwd = 'file://workstation/home/u/other' }
   fake.tab { pane, beside }
-  w.emit('user-var-changed', win, beside, 'llembas_tty_status', 'llembas-tty-status=1\nid=2.1\nseq=1\nstate=prompt\ncwd=/home/u/other\n')
+  w.emit('user-var-changed', win, beside, 'llembas_term_status', 'llembas-term-status=1\nid=2.1\nseq=1\nstate=prompt\ncwd=/home/u/other\n')
   eq(l.is_on 'suggestions', false, 'the active pane decides')
   -- a shell on another machine inside the pane: its directory says nothing here
   local remote = fake.pane { id = 3, cwd = 'file://faraway/srv/app' }
@@ -1873,13 +1928,13 @@ end)
 test('set-up: runs the program beside the terminal, in a tab', function()
   local dir = fresh_dir 'setup'
   env.PATH = dir .. '/bin'
-  write_file(dir .. '/bin/llembas-tty-setup', '#!/bin/sh\n')
+  write_file(dir .. '/bin/llembas-term-setup', '#!/bin/sh\n')
   local _, w = layer({ executable_dir = dir .. '/bin' }, { ai = false })
   local win, pane = fake.window(), fake.pane {}
   w.emit('llembas-setup', win, pane)
   local a = win.actions[1].action
   eq(a.action, 'SpawnCommandInNewTab', 'a tab')
-  eq(a.args.args[1], dir .. '/bin/llembas-tty-setup', 'the set-up program')
+  eq(a.args.args[1], dir .. '/bin/llembas-term-setup', 'the set-up program')
   eq(#a.args.args, 1, 'with nothing added: it asks before it installs')
   eq(#w.spawned, 0, 'nothing started behind the person')
 end)
@@ -1890,7 +1945,7 @@ test('set-up: not beside the terminal is said', function()
   local _, w = layer {}
   local win, pane = fake.window(), fake.pane {}
   w.emit('llembas-setup', win, pane)
-  check(described(win):find('llembas-tty-setup', 1, true), 'said')
+  check(described(win):find('llembas-term-setup', 1, true), 'said')
 end)
 
 test('LLeMbas IDE: a new tab in the pane\'s directory, or said to be missing', function()
@@ -1927,19 +1982,19 @@ test('stale context files are swept, other files never', function()
   check(read_file(theirs) ~= nil, 'a file that is not ours stays')
 end)
 
-local RECORD = 'llembas-tty-status=1\nid=77.1700000000\nseq=3\nstate=prompt\nexit=2\nran=1\ntime=1700000123\nshell=bash\nhost=workstation\ncwd=/srv/app\n'
+local RECORD = 'llembas-term-status=1\nid=77.1700000000\nseq=3\nstate=prompt\nexit=2\nran=1\ntime=1700000123\nshell=bash\nhost=workstation\ncwd=/srv/app\n'
 
 test('status record by user variable: the file is kept for a shell that could not write it', function()
   local dir = fresh_dir 'status'
-  env.LLEMBAS_TTY_STATUS_DIR = dir .. '/run'
+  env.LLEMBAS_TERM_STATUS_DIR = dir .. '/run'
   local native = fake.native()
   local _, w = new_layer { native = native }
   local win, pane = fake.window(), fake.pane { id = 12 }
-  w.emit('user-var-changed', win, pane, 'llembas_tty_status', RECORD)
+  w.emit('user-var-changed', win, pane, 'llembas_term_status', RECORD)
   local path = dir .. '/run/pane-12.status'
   eq(
     read_file(path),
-    'llembas-tty-status=1\nid=77.1700000000\nseq=3\nstate=prompt\nexit=2\nran=1\ntime=1700000123\nshell=bash\nhost=workstation\nvia=uservar\ncwd=/srv/app\n',
+    'llembas-term-status=1\nid=77.1700000000\nseq=3\nstate=prompt\nexit=2\nran=1\ntime=1700000123\nshell=bash\nhost=workstation\nvia=uservar\ncwd=/srv/app\n',
     'written, said to have come by variable'
   )
   eq(sh(string.format("stat -c %%a '%s'", path)), '600', "the person's alone")
@@ -1950,26 +2005,26 @@ test('status record by user variable: the file is kept for a shell that could no
   eq(call[3], 2, 'how it ended')
   eq(call[4], '/srv/app', 'where')
   -- a shell on this machine wrote the file itself: it is left as it is
-  local own = 'llembas-tty-status=1\nid=77.1700000000\nseq=4\nstate=running\nexit=2\ntime=1700000130\nshell=bash\npid=77\ncwd=/srv/app\n'
+  local own = 'llembas-term-status=1\nid=77.1700000000\nseq=4\nstate=running\nexit=2\ntime=1700000130\nshell=bash\npid=77\ncwd=/srv/app\n'
   write_file(path, own)
-  w.emit('user-var-changed', win, pane, 'llembas_tty_status', own)
+  w.emit('user-var-changed', win, pane, 'llembas_term_status', own)
   eq(read_file(path), own, "the shell's own file is not replaced")
   eq(native.count 'command_ended', 1, 'a command starting is not one that ended')
   -- an empty line at the prompt ran nothing
-  w.emit('user-var-changed', win, pane, 'llembas_tty_status', 'llembas-tty-status=1\nid=77.1700000000\nseq=5\nstate=prompt\nexit=2\n')
+  w.emit('user-var-changed', win, pane, 'llembas_term_status', 'llembas-term-status=1\nid=77.1700000000\nseq=5\nstate=prompt\nexit=2\n')
   eq(native.count 'command_ended', 1, 'nothing ran: nothing remembered')
   -- what is no record is ignored
-  w.emit('user-var-changed', win, pane, 'llembas_tty_status', 'rm -rf /')
-  w.emit('user-var-changed', win, fake.pane { id = 13 }, 'llembas_tty_status', 'llembas-tty-status=1\nid=../x\nseq=1\n')
+  w.emit('user-var-changed', win, pane, 'llembas_term_status', 'rm -rf /')
+  w.emit('user-var-changed', win, fake.pane { id = 13 }, 'llembas_term_status', 'llembas-term-status=1\nid=../x\nseq=1\n')
   eq(read_file(dir .. '/run/pane-13.status'), nil, 'no file for what is no record')
-  env.LLEMBAS_TTY_STATUS_DIR = false
+  env.LLEMBAS_TERM_STATUS_DIR = false
 end)
 
 test('status records of terminals that are gone are removed when a display starts', function()
   local dir = fresh_dir 'statussweep'
   with_cli(dir)
   env.XDG_RUNTIME_DIR = dir .. '/rt'
-  local base = dir .. '/rt/llembas-tty'
+  local base = dir .. '/rt/llembas-term'
   sh(string.format("mkdir -p '%s/status-999999999' '%s/status-1' '%s/other'", base, base, base))
   write_file(base .. '/status-999999999/pane-3.status', 'x')
   write_file(base .. '/status-1/pane-0.status', 'x')
@@ -1994,7 +2049,7 @@ test('status record: the terminal is told where a shell stands, for the input ma
   win.active = pane
   eq(native.last 'configure'[2].input_mark, true, 'with AI on the mark is written')
   eq(native.last 'configure'[2].ac_debug, false, 'the engine was not asked what it can do: nothing assumed')
-  w.emit('user-var-changed', win, pane, 'llembas_tty_status', 'llembas-tty-status=1\nid=9.1\nseq=6\nstate=prompt\n')
+  w.emit('user-var-changed', win, pane, 'llembas_term_status', 'llembas-term-status=1\nid=9.1\nseq=6\nstate=prompt\n')
   local call = native.last 'status'
   eq(call[2], 4, 'the pane')
   eq(call[3] .. ' ' .. call[4] .. ' ' .. call[5], '9.1 6 prompt', "the record's id, seq and state")
@@ -2002,33 +2057,33 @@ test('status record: the terminal is told where a shell stands, for the input ma
   -- a pane of another machine's domain, or AI off: no longer followed
   local far = fake.pane { id = 5, domain = 'SSH:far' }
   fake.tab { far }
-  w.emit('user-var-changed', win, far, 'llembas_tty_status', 'llembas-tty-status=1\nid=9.2\nseq=1\nstate=prompt\n')
+  w.emit('user-var-changed', win, far, 'llembas_term_status', 'llembas-term-status=1\nid=9.2\nseq=1\nstate=prompt\n')
   eq(native.last 'status'[2], 5, 'said of that pane')
   eq(native.last 'status'[3], nil, 'that it is not followed')
   w.emit('llembas-ai', win, pane)
   eq(native.last 'configure'[2].input_mark, false, 'AI off: no mark')
-  w.emit('user-var-changed', win, pane, 'llembas_tty_status', 'llembas-tty-status=1\nid=9.1\nseq=7\nstate=prompt\n')
+  w.emit('user-var-changed', win, pane, 'llembas_term_status', 'llembas-term-status=1\nid=9.1\nseq=7\nstate=prompt\n')
   eq(native.last 'status'[3], nil, 'and the pane is let go')
 end)
 
 test('status record: private panes, AI off, history off', function()
   local dir = fresh_dir 'status2'
-  env.LLEMBAS_TTY_STATUS_DIR = dir .. '/run'
+  env.LLEMBAS_TERM_STATUS_DIR = dir .. '/run'
   local native = fake.native()
   local _, w = new_layer({ native = native }, { ai = false })
   local win, pane = fake.window(), fake.pane { id = 12 }
-  w.emit('user-var-changed', win, pane, 'llembas_tty_status', RECORD)
+  w.emit('user-var-changed', win, pane, 'llembas_term_status', RECORD)
   eq(read_file(dir .. '/run/pane-12.status'), nil, 'AI off: no file, its one reader is LLeMbas')
   eq(#w.spawned, 0, 'and nothing started')
   eq(native.count 'command_ended', 1, 'the history of commands is the terminal\'s own, not AI')
   w.emit('llembas-private', win, pane)
-  w.emit('user-var-changed', win, pane, 'llembas_tty_status', RECORD)
+  w.emit('user-var-changed', win, pane, 'llembas_term_status', RECORD)
   eq(native.count 'command_ended', 1, 'a private pane is not remembered')
   local native2 = fake.native()
   local _, w2 = new_layer({ native = native2 }, { history = { enabled = false } })
-  w2.emit('user-var-changed', win, fake.pane { id = 14 }, 'llembas_tty_status', RECORD)
+  w2.emit('user-var-changed', win, fake.pane { id = 14 }, 'llembas_term_status', RECORD)
   eq(native2.count 'command_ended', 0, 'history off: nothing remembered')
-  env.LLEMBAS_TTY_STATUS_DIR = false
+  env.LLEMBAS_TERM_STATUS_DIR = false
 end)
 
 test('session bar: the conversation of the tab, and nothing of ours otherwise', function()
@@ -2071,6 +2126,335 @@ test('tab mark', function()
   check(type(items) == 'table', 'marked')
   tab.panes[1].user_vars.lembas_state = 'idle'
   eq(w.emit('format-tab-title', tab, {}, {}, {}, false, 20), nil, 'not marked: left to the terminal')
+end)
+
+test('keys of the family: chords and the bytes a program knows them by', function()
+  eq(core.mod_bits 'CTRL|SHIFT', 5, 'ctrl 4, shift 1')
+  eq(core.mod_bits 'SHIFT | CTRL', 5, 'in any order, with spaces')
+  eq(core.mod_bits 'ALT', 2, 'alt')
+  eq(core.mod_bits 'CTRL|ALT|SHIFT', 7, 'three')
+  eq(core.mod_bits 'NONE', 0, 'none')
+  eq(core.mod_bits 'HYPER', nil, 'not a modifier')
+  eq(core.mod_bits(nil), nil, 'nil')
+  eq(core.chord('a', 'SHIFT|CTRL'), 'CTRL|SHIFT+A', 'one spelling')
+  eq(core.chord('Tab', 'CTRL'), 'CTRL+TAB', 'a named key')
+  eq(core.chord('', 'CTRL'), nil, 'no key')
+  eq(core.pass_event 'CTRL|SHIFT+P', 'llembas-pass-ctrl-shift-p', 'the event behind a chord')
+  eq(#core.IDE_KEYS, 15, 'fifteen chords')
+  check(core.is_ide_chord('A', 'CTRL|SHIFT'), 'the ask key')
+  check(core.is_ide_chord('a', 'SHIFT|CTRL'), 'however it is spelled')
+  check(core.is_ide_chord('Tab', 'CTRL'), 'the mode key')
+  check(core.is_ide_chord('RightArrow', 'ALT'), 'a word to the right')
+  check(not core.is_ide_chord('S', 'CTRL|SHIFT'), "the CLI key is the terminal's alone")
+  check(not core.is_ide_chord('T', 'CTRL|SHIFT'), 'and so is a new tab')
+  check(not core.is_ide_chord('A', 'CTRL'), 'Ctrl+A is not Ctrl+Shift+A')
+  -- the kitty keyboard protocol: CSI <code point of the key without Shift> ; <1 + modifiers> u
+  local want = {
+    { 'A', 'CTRL|SHIFT', '\27[97;6u' },
+    { 'Tab', 'CTRL', '\27[9;5u' },
+    { 'M', 'CTRL|SHIFT', '\27[109;6u' },
+    { 'M', 'CTRL|ALT', '\27[109;7u' },
+    { 'A', 'CTRL|ALT', '\27[97;7u' },
+    { 'I', 'CTRL|SHIFT', '\27[105;6u' },
+    { 'G', 'CTRL|SHIFT', '\27[103;6u' },
+    { 'Y', 'CTRL|SHIFT', '\27[121;6u' },
+    { 'J', 'CTRL|SHIFT', '\27[106;6u' },
+    { 'Y', 'CTRL|ALT|SHIFT', '\27[121;8u' },
+    { 'E', 'CTRL|SHIFT', '\27[101;6u' },
+    { 'D', 'CTRL|SHIFT', '\27[100;6u' },
+    { 'P', 'CTRL|SHIFT', '\27[112;6u' },
+    { 'LeftArrow', 'ALT', '\27[1;3D' },
+    { 'RightArrow', 'ALT', '\27[1;3C' },
+  }
+  for i, k in ipairs(want) do
+    eq(core.IDE_KEYS[i][1] .. ' ' .. core.IDE_KEYS[i][2], k[1] .. ' ' .. k[2], 'the chord, in the order of the list')
+    eq(core.ide_key_bytes(k[1], k[2]), k[3], k[2] .. '+' .. k[1])
+  end
+  eq(core.ide_key_bytes('a', 'CTRL|SHIFT'), '\27[97;6u', 'the key without Shift, however it is written')
+  eq(core.ide_key_bytes('A', 'CTRL'), '\27[97;5u', 'Ctrl+A is another sequence than Ctrl+Shift+A')
+  eq(core.ide_key_bytes('A', 'NONE'), nil, 'no modifier: not a chord')
+  eq(core.ide_key_bytes('F9', 'CTRL'), nil, 'a key this does not know is not sent')
+  eq(core.ide_key_bytes('\27', 'CTRL'), nil, 'nor anything that is not a letter or a digit')
+  check(core.ide_in_front { llembas_ide = '1' }, 'the editor says it is in front')
+  check(not core.ide_in_front { llembas_ide = '' }, 'emptied when it leaves')
+  check(not core.ide_in_front { llembas_ide = 'yes' }, 'only that word')
+  check(not core.ide_in_front {}, 'not said')
+  check(not core.ide_in_front(nil), 'nil')
+end)
+
+test('LLeMbas IDE in front: the keys both have go to it', function()
+  local dir = fresh_dir 'idekeys'
+  with_cli(dir)
+  local native = fake.native()
+  local l, w = new_layer { native = native }
+  local win = fake.window()
+  local shell = fake.pane { id = 1, zones = ZONES }
+  local ide = fake.pane { id = 2, vars = { llembas_ide = '1' } }
+  fake.tab { shell, ide }
+  check(l.ide_pane(ide), 'the pane that says so')
+  check(not l.ide_pane(shell), 'no other')
+
+  -- the ask key
+  w.emit('llembas-ask-key', win, ide)
+  eq(#ide.sent, 1, 'sent on to the pane')
+  eq(ide.sent[1][1], 'text', 'as it is, not as a paste')
+  eq(ide.sent[1][2], '\27[97;6u', 'Ctrl+Shift+A, told apart from Ctrl+A')
+  eq(native.count 'ask_line', 0, 'and the terminal does nothing of its own')
+  eq(#win.actions, 0, 'nothing at all')
+  eq(#w.spawned, 0, 'nothing started')
+  w.emit('llembas-ask-key', win, shell)
+  eq(#shell.sent, 0, 'any other pane: nothing is sent to it')
+  eq(native.count 'ask_line', 1, "and the layer's own action: the ask line")
+
+  -- every key of the layer that the IDE has too, with the right key and modifiers
+  local keys = {
+    { 'llembas-ai-key', '\27[105;6u' },
+    { 'llembas-approve-key', '\27[121;6u' },
+    { 'llembas-deny-key', '\27[106;6u' },
+    { 'llembas-stop-key', '\27[103;6u' },
+    { 'llembas-display-key', '\27[100;6u' },
+    { 'llembas-ide-key', '\27[101;6u' },
+    { 'llembas-model-key', '\27[109;6u' },
+    { 'llembas-autocomplete-model-key', '\27[109;7u' },
+    { 'llembas-mode-next-key', '\27[9;5u' },
+    { 'llembas-pass-ctrl-shift-p', '\27[112;6u' },
+  }
+  for _, k in ipairs(keys) do
+    local before = #ide.sent
+    w.emit(k[1], win, ide)
+    eq(#ide.sent, before + 1, k[1] .. ': sent on')
+    eq(ide.sent[#ide.sent][2], k[2], k[1] .. ': the bytes')
+  end
+  eq(#win.actions, 0, 'the terminal acted on none of them')
+  check(l.is_on 'ai', 'the AI switch did not move')
+
+  -- the terminal's own keys that are not LLeMbas's are not touched: they have
+  -- no event of ours at all; and the keys of the layer the IDE does not have
+  -- do what they do
+  w.emit('llembas-cli', win, ide)
+  eq(win.actions[#win.actions].action.action, 'SpawnCommandInNewTab', 'the CLI key works in an IDE pane')
+  -- the palette: the chord is the IDE's, the second chord and any other pane are the terminal's
+  w.emit('llembas-palette', win, ide)
+  eq(win.actions[#win.actions].action.action, 'ActivateCommandPalette', "the terminal's palette stays reachable")
+  w.emit('llembas-pass-ctrl-shift-p', win, shell)
+  eq(win.actions[#win.actions].action.action, 'ActivateCommandPalette', 'Ctrl+Shift+P in any other pane')
+  eq(#shell.sent, 0, 'and nothing is sent there')
+  -- an entry picked from the terminal's palette is the terminal's, in an IDE pane too
+  local sent = #ide.sent
+  w.emit('llembas-ai', win, ide)
+  eq(#ide.sent, sent, 'not sent on')
+  check(not l.is_on 'ai', 'the switch moved')
+  w.emit('llembas-ai', win, ide)
+
+  -- the editor went without saying so: the shell's prompt takes the keys back
+  local record = 'llembas-term-status=1\nid=77.5\nseq=3\nstate=prompt\n'
+  ide.vars.llembas_term_status = record
+  w.emit('user-var-changed', win, ide, 'llembas_term_status', record)
+  check(not l.ide_pane(ide), 'a shell at its prompt is in front')
+  w.emit('llembas-pass-ctrl-shift-p', win, ide)
+  eq(win.actions[#win.actions].action.action, 'ActivateCommandPalette', 'the keys are the terminal\'s again')
+  -- and it says so again when it starts again
+  w.emit('user-var-changed', win, ide, 'llembas_ide', '1')
+  check(l.ide_pane(ide), 'by its own word, again')
+  -- it leaves: the variable is emptied
+  ide.vars.llembas_ide = ''
+  w.emit('user-var-changed', win, ide, 'llembas_ide', '')
+  check(not l.ide_pane(ide), 'gone')
+  local n = native.count 'ask_line'
+  w.emit('llembas-ask-key', win, ide)
+  eq(native.count 'ask_line', n + 1, 'the ask key is the terminal\'s there again')
+end)
+
+test('LLeMbas IDE in front: AI off, a key of one\'s own, and the switch for all of it', function()
+  local dir = fresh_dir 'idekeys2'
+  with_cli(dir)
+  -- AI off in the terminal: any other pane is as it was (said once, then quiet);
+  -- the IDE has its own switch, and its keys still reach it
+  local native = fake.native()
+  local _, w = new_layer({ native = native }, { ai = false })
+  local win = fake.window()
+  local shell = fake.pane { id = 1 }
+  local ide = fake.pane { id = 2, vars = { llembas_ide = '1' } }
+  fake.tab { shell, ide }
+  w.emit('llembas-ask-key', win, shell)
+  eq(#win.actions, 1, 'AI off: said')
+  check(described(win):find('AI is off', 1, true), 'in these words')
+  w.emit('llembas-ask-key', win, shell)
+  eq(#win.actions, 1, 'once')
+  eq(native.count 'ask_line', 0, 'and no ask line')
+  w.emit('llembas-ask-key', win, ide)
+  eq(ide.sent[1][2], '\27[97;6u', 'the IDE gets its key')
+  eq(#win.actions, 1, 'and nothing is said')
+
+  -- a key moved to a chord the IDE does not have is the terminal's everywhere
+  local _, w2, config2 = new_layer({ native = fake.native() }, { keys = { ask = { key = 'F9', mods = 'NONE' } } })
+  eq(config2.keys[1].action.args, 'llembas-ask', 'bound to the plain event')
+  check(w2.handlers['llembas-ask'] ~= nil, 'which is there')
+
+  -- ide_keys = false: the terminal keeps its keys
+  local _, w3, config3 = new_layer({ native = fake.native() }, { ide_keys = false })
+  for _, k in ipairs(config3.keys) do
+    check(not k.action.args:find('-key$') or k.action.args == 'llembas-mode-next-key', 'plain: ' .. k.action.args)
+    check(not k.action.args:find('llembas-pass-', 1, true), 'no chord bound only to hand it on')
+  end
+  local ide3 = fake.pane { id = 2, vars = { llembas_ide = '1' } }
+  fake.tab { ide3 }
+  local win3 = fake.window()
+  w3.emit('llembas-mode-next-key', win3, ide3)
+  eq(#ide3.sent, 0, 'nothing is handed on')
+  eq(win3.actions[1].action.action, 'ActivateTabRelative', 'Ctrl+Tab is the next tab')
+end)
+
+test('the mode key: the other mode on the ask line, the next tab anywhere else', function()
+  local dir = fresh_dir 'modenext'
+  with_cli(dir)
+  local native = fake.native()
+  local _, w = new_layer { native = native }
+  local win = fake.window()
+  local pane = fake.pane { id = 1, zones = ZONES }
+  local display = fake.pane { id = 2, vars = { lembas_session = 's1', lembas_state = 'idle', lembas_surface = 'display', lembas_model = 'open/flash', lembas_mode = 'manual' } }
+  fake.tab { pane, display }
+
+  w.emit('llembas-mode-next-key', win, pane)
+  eq(#win.actions, 1, 'not on the ask line: one action')
+  eq(win.actions[1].action.action, 'ActivateTabRelative', 'the next tab, as before')
+  eq(win.actions[1].action.args, 1, 'forward')
+  eq(#display.sent, 0, 'the mode is not touched')
+  eq(#w.spawned, 0, 'and nothing of LLeMbas wakes')
+
+  w.emit('llembas-ask', win, pane)
+  eq(native.last 'ask_line'[4].prefix, 'llembas open/flash · manual', 'the ask line, in manual')
+  native.asking = true
+  w.emit('llembas-mode-next-key', win, pane)
+  eq(#win.actions, 1, 'on the ask line: no tab is changed')
+  eq(display.sent[1][2], '/mode auto\r', 'the display is told')
+  local call = native.last 'ask_prefix'
+  eq(call[2], win, 'the window')
+  eq(call[3], pane, 'the pane')
+  eq(call[4], 'llembas open/flash · auto', 'the prefix changes at once, before the display has said so')
+  eq(native.count 'notice', 0, 'the line itself says it: no other word')
+  -- again: back, though the display still says manual of itself
+  w.emit('llembas-mode-next-key', win, pane)
+  eq(display.sent[2][2], '/mode manual\r', 'and back')
+  eq(native.last 'ask_prefix'[4], 'llembas open/flash · manual', 'said')
+  w.emit('llembas-mode-next-key', win, pane)
+  eq(display.sent[3][2], '/mode auto\r', 'and again')
+  -- it is remembered like a mode picked from the list: the next display starts in it
+  native.asking = false
+  local alone = fake.pane { id = 5, zones = ZONES }
+  fake.tab({ alone }, 7)
+  w.emit('llembas-ask-line', win, alone, 'q')
+  local args = table.concat(alone.splits[1].args, ' ')
+  check(args:find('--mode auto', 1, true), 'the mode chosen: ' .. args)
+
+  -- asking about the screen keeps saying so
+  native.asking = false
+  w.emit('llembas-ask-screen', win, pane)
+  native.asking = true
+  w.emit('llembas-mode-next-key', win, pane)
+  check(native.last 'ask_prefix'[4]:find('· this screen', 1, true), 'this screen: ' .. native.last 'ask_prefix'[4])
+
+  -- AI off: the key is the terminal's
+  local native2 = fake.native()
+  native2.asking = true
+  local _, w2 = new_layer({ native = native2 }, { ai = false })
+  local win2 = fake.window()
+  w2.emit('llembas-mode-next-key', win2, pane)
+  eq(win2.actions[1].action.action, 'ActivateTabRelative', 'AI off: the next tab')
+  -- moved to another chord, it has nothing to fall back to
+  local native3 = fake.native()
+  local _, w3 = new_layer({ native = native3 }, { keys = { mode_next = { key = 'F8', mods = 'NONE' } } })
+  local win3 = fake.window()
+  w3.emit('llembas-mode-next-key', win3, pane)
+  eq(#win3.actions, 0, 'a chord the terminal had nothing on: nothing')
+end)
+
+test('the model keys from the ask line: the list opens, and the line says the choice', function()
+  local dir = fresh_dir 'modelask'
+  with_cli(dir)
+  local native = fake.native()
+  local _, w = new_layer { native = native }
+  local win = fake.window()
+  local pane = fake.pane { id = 1 }
+  local display = fake.pane { id = 2, vars = { lembas_session = 's1', lembas_state = 'idle', lembas_surface = 'display', lembas_model = 'open/big', lembas_mode = 'manual' } }
+  fake.tab { pane, display }
+  w.emit('llembas-ask', win, pane)
+  native.asking = true
+  w.emit('llembas-model-key', win, pane)
+  eq(win.actions[1].action.action, 'InputSelector', 'the list of chat models, by its key')
+  eq(win.actions[1].action.args.action.args, 'llembas-model-pick', 'the pick comes back')
+  w.emit('llembas-model-pick', win, pane, 'open/flash', 'Flash')
+  eq(display.sent[1][2], '/model open/flash\r', 'the running conversation is switched')
+  eq(native.last 'ask_prefix'[4], 'llembas open/flash · manual', 'and the ask line says the model at once')
+  eq(native.count 'notice', 0, 'no other word')
+  w.emit('llembas-model-pick', win, pane, nil, nil)
+  eq(native.count 'ask_prefix', 1, 'cancelled: the line is as it was')
+  w.emit('llembas-autocomplete-model-key', win, pane)
+  eq(win.actions[2].action.args.action.args, 'llembas-autocomplete-model-pick', 'the list of autocomplete models, by its key')
+  w.emit('llembas-autocomplete-model-pick', win, pane, 'open/flash')
+  eq(native.count 'ask_prefix', 1, 'the autocomplete model is not on the ask line')
+  eq(native.last 'notice'[3], 'model: open/flash', 'so it is said')
+end)
+
+test('a CLI from before the rename: said in words, with how to update', function()
+  local dir = fresh_dir 'contract3'
+  with_cli(dir)
+  JSON['INFO_B20'] = {
+    name = 'lembas',
+    version = '2.0.0-beta.20',
+    terminal_contract = 3,
+    capabilities = { 'terminal_surface', 'terminal_models', 'terminal_settings', 'terminal_placed' },
+  }
+  local native = fake.native()
+  local _, w = layer { child_results = { ['--version --json'] = { true, 'INFO_B20' } }, json_parse = json_parse, native = native }
+  local win, pane = fake.window(), fake.pane { id = 1, zones = ZONES }
+  fake.tab { pane }
+  w.emit('llembas-ask-line', win, pane, 'q')
+  eq(#pane.splits, 0, 'no display: it would not know this terminal')
+  eq(pane.read_zones, nil, 'nothing read')
+  local said = described(win)
+  check(said:find('2.0.0-beta.20', 1, true), 'names the version: ' .. said)
+  check(said:find('renamed LLeMbas TERM', 1, true), 'says why')
+  check(said:find('terminal contract 3', 1, true) and said:find('needs 4', 1, true), 'the contract it speaks and the one needed')
+  check(said:find('lembas update', 1, true), 'and how to update')
+  w.emit('llembas-model', win, pane)
+  check(described(win):find('lembas update', 1, true), 'the model list says to update too')
+  w.emit('llembas-autocomplete-status', win, pane)
+  check(described(win):find('from before the terminal was renamed', 1, true), 'and so does the autocomplete in words')
+end)
+
+test('a configuration file still under the old name: said once', function()
+  eq(core.is_old_config '/home/ana/.config/llembas-tty/llembas-tty.lua', true, 'in the old directory')
+  eq(core.is_old_config '/home/ana/.llembas-tty.lua', true, 'in the home directory')
+  eq(core.is_old_config '/home/ana/.config/llembas-term/llembas-term.lua', false, 'the new name')
+  eq(core.is_old_config(nil), false, 'no file')
+  eq(core.new_config_path '/home/ana/.config/llembas-tty/llembas-tty.lua', '/home/ana/.config/llembas-term/llembas-term.lua', 'where it belongs')
+  eq(core.new_config_path '/home/ana/.llembas-tty.lua', '/home/ana/.llembas-term.lua', 'in the home directory')
+  local native = fake.native()
+  local _, w = layer { native = native, config_file = '/home/ana/.config/llembas-tty/llembas-tty.lua' }
+  check(w.logs[1] and w.logs[1]:find('/home/ana/.config/llembas-term/llembas-term.lua', 1, true), 'logged, with where to move it')
+  local win, pane = fake.window(), fake.pane { id = 1 }
+  fake.tab { pane }
+  w.emit('update-status', win, pane)
+  eq(native.count 'notice', 1, 'said where the person is')
+  check(native.last 'notice'[3]:find('llembas-tty.lua', 1, true), 'naming the file')
+  w.emit('update-status', win, pane)
+  eq(native.count 'notice', 1, 'once')
+  local native2 = fake.native()
+  local _, w2 = layer { native = native2, config_file = '/home/ana/.config/llembas-term/llembas-term.lua' }
+  w2.emit('update-status', win, pane)
+  eq(native2.count 'notice', 0, 'a file of the new name: nothing is said')
+  eq(#w2.logs, 0, 'nor logged')
+end)
+
+test('the keyboard protocol: on for a program that asks, unless the person said', function()
+  local _, _, c1 = layer({}, nil, { enable_kitty_keyboard = false })
+  eq(c1.enable_kitty_keyboard, false, "the person's own word stands")
+  local _, _, c2 = layer({}, { kitty_keyboard = false })
+  eq(c2.enable_kitty_keyboard, nil, 'the option turns it off')
+  local _, _, c3 = layer {}
+  eq(c3.enable_kitty_keyboard, true, 'on by default')
+  eq(c3.enable_csi_u_key_encoding, nil, 'the encoding every program would get is not touched')
 end)
 
 ----------------------------------------------------------------------------

@@ -1,19 +1,19 @@
 # shellcheck shell=bash
-# LLeMbas TTY: prompt autocomplete for bash, on demand.
+# LLeMbas TERM: prompt autocomplete for bash, on demand.
 #
 # bash cannot draw a suggestion after the cursor, so this is a key: press it
 # and the rest of the line is asked from LLeMbas and put on the line. Nothing
 # runs: you still press Enter yourself.
 #
-#   key: Ctrl+X Ctrl+A        (set LLEMBAS_TTY_AUTOCOMPLETE_KEY to a readline key
+#   key: Ctrl+X Ctrl+A        (set LLEMBAS_TERM_AUTOCOMPLETE_KEY to a readline key
 #                              sequence before this file is sourced to change it)
 #
-# Active only inside LLeMbas TTY. Loaded by llembas-tty.sh when autocomplete is
+# Active only inside LLeMbas TERM. Loaded by llembas-term.sh when autocomplete is
 # on, or source this file yourself. The line so far goes to
 # `lembas complete --shell bash` on stdin; nothing is sent for an empty line,
 # for a line that starts with a space, or when the cursor is not at the end.
 
-if [ -z "${LLEMBAS_TTY-}" ] || [ -z "${BASH_VERSION-}" ]; then
+if [ -z "${LLEMBAS_TERM-}" ] || [ -z "${BASH_VERSION-}" ]; then
   return 0
 fi
 case "$-" in
@@ -22,7 +22,7 @@ case "$-" in
 esac
 
 __llembas_complete_line() {
-  local line="$READLINE_LINE" rest cli="${LLEMBAS_TTY_CLI:-lembas}"
+  local line="$READLINE_LINE" rest cli="${LLEMBAS_TERM_CLI:-lembas}"
   [ -n "$line" ] || return 0
   case "$line" in
     ' '* | *$'\n'*) return 0 ;;
@@ -40,4 +40,4 @@ __llembas_complete_line() {
   READLINE_POINT="${#READLINE_LINE}"
 }
 
-bind -x "\"${LLEMBAS_TTY_AUTOCOMPLETE_KEY:-\\C-x\\C-a}\": __llembas_complete_line"
+bind -x "\"${LLEMBAS_TERM_AUTOCOMPLETE_KEY:-\\C-x\\C-a}\": __llembas_complete_line"

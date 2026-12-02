@@ -7,7 +7,7 @@
 //! whole:
 //!
 //! ```text
-//! llembas-tty-input=1
+//! llembas-term-input=1
 //! id=<the status record's id>
 //! seq=<the status record's seq>
 //! typed=0 | 1
@@ -20,7 +20,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub const MAGIC: &str = "llembas-tty-input=1";
+pub const MAGIC: &str = "llembas-term-input=1";
 
 /// The mark's file for a pane, in the directory of the status records.
 pub fn path(dir: &Path, pane: usize) -> PathBuf {
@@ -92,7 +92,7 @@ mod tests {
     fn the_mark_as_written() {
         assert_eq!(
             text("4242.1700000000", 17, false).unwrap(),
-            "llembas-tty-input=1\nid=4242.1700000000\nseq=17\ntyped=0\n"
+            "llembas-term-input=1\nid=4242.1700000000\nseq=17\ntyped=0\n"
         );
         assert!(text("4242.1700000000", 18, true)
             .unwrap()
@@ -123,7 +123,7 @@ mod tests {
         let file = path(&dir, 3);
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
-            "llembas-tty-input=1\nid=77.5\nseq=4\ntyped=1\n"
+            "llembas-term-input=1\nid=77.5\nseq=4\ntyped=1\n"
         );
         #[cfg(unix)]
         {

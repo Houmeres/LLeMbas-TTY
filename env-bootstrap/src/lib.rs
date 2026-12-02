@@ -3,7 +3,7 @@ pub use ringlog::setup_logger;
 use std::path::{Path, PathBuf};
 
 pub fn set_wezterm_executable() {
-    // LLeMbas TTY: its own variable names. A WezTerm that started us must
+    // LLeMbas TERM: its own variable names. A WezTerm that started us must
     // not be mistaken for us by what runs in our panes, so what it exported
     // is dropped rather than passed on.
     for name in [
@@ -13,21 +13,33 @@ pub fn set_wezterm_executable() {
         "WEZTERM_CONFIG_DIR",
         "WEZTERM_PANE",
         "WEZTERM_UNIX_SOCKET",
+        // and what this terminal exported under its earlier name (up to
+        // 1.0.0-beta.5), when one of those started us
+        "LLEMBAS_TTY",
+        "LLEMBAS_TTY_PANE",
+        "LLEMBAS_TTY_EXECUTABLE",
+        "LLEMBAS_TTY_EXECUTABLE_DIR",
+        "LLEMBAS_TTY_STATUS_DIR",
+        "LLEMBAS_TTY_UNIX_SOCKET",
+        "LLEMBAS_TTY_CONFIG_FILE",
+        "LLEMBAS_TTY_CONFIG_DIR",
+        "LLEMBAS_TTY_AUTOCOMPLETE",
+        "LLEMBAS_TTY_CLI",
     ] {
         std::env::remove_var(name);
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            std::env::set_var("LLEMBAS_TTY_EXECUTABLE_DIR", dir);
+            std::env::set_var("LLEMBAS_TERM_EXECUTABLE_DIR", dir);
         }
-        // LLeMbas TTY: always the launcher (the one with the `cli`
+        // LLeMbas TERM: always the launcher (the one with the `cli`
         // subcommand), whichever of our binaries this process is.
         std::env::set_var(
-            "LLEMBAS_TTY_EXECUTABLE",
+            "LLEMBAS_TERM_EXECUTABLE",
             exe.with_file_name(if cfg!(windows) {
-                "llembas-tty.exe"
+                "llembas-term.exe"
             } else {
-                "llembas-tty"
+                "llembas-term"
             }),
         );
     }
@@ -74,10 +86,10 @@ pub fn fixup_appimage() {
 
         // Since our AppImage includes multiple utilities, we want to
         // be able to use them, so add that location to the PATH!
-        // LLEMBAS_TTY_EXECUTABLE_DIR is set by `set_wezterm_executable`
+        // LLEMBAS_TERM_EXECUTABLE_DIR is set by `set_wezterm_executable`
         // which is called before `fixup_appimage`
-        // LLeMbas TTY: its own variable name
-        if let Some(dir) = std::env::var_os("LLEMBAS_TTY_EXECUTABLE_DIR") {
+        // LLeMbas TERM: its own variable name
+        if let Some(dir) = std::env::var_os("LLEMBAS_TERM_EXECUTABLE_DIR") {
             if let Some(path) = std::env::var_os("PATH") {
                 let mut paths = std::env::split_paths(&path).collect::<Vec<_>>();
                 paths.insert(0, PathBuf::from(dir));
@@ -109,9 +121,9 @@ pub fn fixup_appimage() {
         /// However, if we are using the system wezterm to spawn a portable
         /// AppImage then we want these to not take effect.
         fn clean_wezterm_config_env() {
-            // LLeMbas TTY: its own variable names
-            std::env::remove_var("LLEMBAS_TTY_CONFIG_FILE");
-            std::env::remove_var("LLEMBAS_TTY_CONFIG_DIR");
+            // LLeMbas TERM: its own variable names
+            std::env::remove_var("LLEMBAS_TERM_CONFIG_FILE");
+            std::env::remove_var("LLEMBAS_TERM_CONFIG_DIR");
         }
 
         if config::HOME_DIR.starts_with(append_extra_file_name_suffix(&appimage, ".home")) {

@@ -1,7 +1,7 @@
 MIT License
 
 Copyright (c) 2018-Present Wez Furlong
-Copyright (c) 2026 Jaroslav Beneš (LLeMbas TTY)
+Copyright (c) 2026 Jaroslav Beneš (LLeMbas TERM)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

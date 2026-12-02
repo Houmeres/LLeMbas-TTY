@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Switch off every GitHub Actions workflow in a repository except ours (llembas-tty.yml).
+# Switch off every GitHub Actions workflow in a repository except ours (llembas-term.yml).
 #
 #   llembas/ci/disable-upstream-workflows.sh <owner>/<repository>
 #
@@ -14,7 +14,7 @@ repo="${1:?usage: disable-upstream-workflows.sh <owner>/<repository>}"
 gh workflow list --repo "$repo" --all --json name,path,state --jq '.[] | [.path, .state] | @tsv' |
   while IFS=$'\t' read -r path state; do
     case "$path" in
-      .github/workflows/llembas-tty.yml)
+      .github/workflows/llembas-term.yml)
         [ "$state" = active ] || gh workflow enable "$path" --repo "$repo"
         echo "ours, on:   $path"
         ;;

@@ -1,4 +1,4 @@
-//! LLeMbas TTY: `wezterm.llembas`, through which the Lua layer asks the
+//! LLeMbas TERM: `wezterm.llembas`, through which the Lua layer asks the
 //! terminal for what only the terminal can draw. The layer looks for each
 //! function before calling it, so a function added here later is simply not
 //! used by an older layer, and a layer run where this is missing (the mux
@@ -122,6 +122,35 @@ pub fn register(lua: &Lua) -> anyhow::Result<()> {
                     .window
                     .notify(TermWindowNotif::Apply(Box::new(move |term_window| {
                         super::ask::toggle(term_window, pane_id, args);
+                    })));
+                Ok(true)
+            },
+        )?,
+    )?;
+
+    // ask_active(pane id): is the line of this pane the ask line now?
+    module.set(
+        "ask_active",
+        lua.create_function(|_, pane_id: usize| Ok(state::asking(pane_id)))?,
+    )?;
+
+    // ask_prefix(window, pane, prefix): what stands before the question on the
+    // ask line of this pane, changed while it is there (another model or mode
+    // was chosen). Nothing happens for a pane without an ask line.
+    module.set(
+        "ask_prefix",
+        lua.create_function(
+            |_, (window, pane, prefix): (UserDataRef<GuiWin>, UserDataRef<MuxPane>, String)| {
+                let pane_id = pane.0;
+                let prefix: String = prefix
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(200)
+                    .collect();
+                window
+                    .window
+                    .notify(TermWindowNotif::Apply(Box::new(move |term_window| {
+                        super::ask::set_prefix(term_window, pane_id, prefix);
                     })));
                 Ok(true)
             },
