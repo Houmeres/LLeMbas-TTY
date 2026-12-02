@@ -1370,6 +1370,32 @@ test('manual mode: a command placed at the prompt, and a hint that covers nothin
   display.vars.lembas_state = 'tools'
   w.emit('user-var-changed', win, display, 'lembas_ask', '')
   eq(native.last 'hint'[3], nil, 'gone')
+  -- the hint belongs to one prompt: when the shell says the command runs, it is over at
+  -- once, whenever the display comes to say so
+  local function record(seq, state)
+    return string.format('llembas-tty-status=1\nid=7.1\nseq=%d\nstate=%s\n', seq, state)
+  end
+  w.emit('user-var-changed', win, pane, 'llembas_tty_status', record(3, 'prompt'))
+  display.vars.lembas_state = 'asking'
+  display.vars.lembas_ask = 'placed make test'
+  w.emit('user-var-changed', win, display, 'lembas_ask', 'placed make test')
+  eq(native.last 'hint'[3], 'Enter runs  ·  edit freely  ·  Ctrl+C dismisses', 'placed again: shown again')
+  w.emit('update-status', win, pane)
+  eq(native.last 'hint'[3], 'Enter runs  ·  edit freely  ·  Ctrl+C dismisses', 'it stands while the prompt does')
+  w.emit('user-var-changed', win, pane, 'llembas_tty_status', record(3, 'running'))
+  eq(native.last 'hint'[3], nil, 'Enter was pressed: gone, though the display still says placed')
+  w.emit('update-status', win, pane)
+  eq(native.last 'hint'[3], nil, 'and it stays gone')
+  -- left at the prompt after the wait: the hint stays, and a new question goes through
+  display.vars.lembas_ask = ''
+  w.emit('user-var-changed', win, display, 'lembas_ask', '')
+  w.emit('user-var-changed', win, pane, 'llembas_tty_status', record(4, 'prompt'))
+  display.vars.lembas_ask = 'placed make lint'
+  display.vars.lembas_state = 'idle'
+  w.emit('user-var-changed', win, display, 'lembas_ask', 'placed make lint')
+  eq(native.last 'hint'[3], 'Enter runs  ·  edit freely  ·  Ctrl+C dismisses', 'still at the prompt')
+  w.emit('llembas-ask-line', win, pane, 'what was that for?')
+  eq(#display.sent, 1, 'a question is sent when the turn no longer waits')
   -- core: the word is in one place
   eq(core.parse_ask('placed git status --short').kind, 'placed', 'kind')
   eq(core.parse_ask('placed git status --short').text, 'git status --short', 'the command, whole')

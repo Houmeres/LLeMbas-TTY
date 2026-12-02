@@ -590,24 +590,22 @@ local function follow(pane, force)
     return
   end
   local cli = M.find_cli()
-  if not cli then
-    return
-  end
   now.busy = os.time()
   local ok, err = pcall(function()
-    if has_store(cli) then
+    if cli and has_store(cli) then
       read_settings(cli, cwd)
     end
   end)
   now.busy = false
   if not ok then
     wezterm.log_warn('LLeMbas: the settings could not be read: ' .. tostring(err))
-    return
   end
-  if global('settings_cache')[cwd] then
-    now.cwd = cwd
-    push_native()
+  if not global('settings_cache')[cwd] then
+    -- a CLI without the store, or one that failed: not looked at again for a while
+    global('settings_cache')[cwd] = { failed = true, at = os.time() }
   end
+  now.cwd = cwd
+  push_native()
 end
 
 -- Keep what the person chose. level: 'here' (the pane's directory),
@@ -653,13 +651,17 @@ local function remember(pane, key, value, level)
     return core.messages.remember_failed
   end
   mark_chosen()
-  -- what was chosen for this run only no longer stands in the store's way
-  choice['k_' .. key] = nil
+  -- our own writing: what was known of every directory is old now
+  wezterm.GLOBAL.llembas_settings_cache = {}
+  global('settings_now').n = 0
   if cwd then
-    -- our own writing: what was known of every directory is old now
-    wezterm.GLOBAL.llembas_settings_cache = {}
-    global('settings_now').n = 0
+    -- what was chosen for this run only no longer stands in the store's way
+    choice['k_' .. key] = nil
     follow(pane, true)
+  else
+    -- a pane whose directory is not this machine's: the store is not read
+    -- for it, so the choice holds here as chosen
+    choice['k_' .. key] = value
   end
   push_native()
   return level == 'here' and core.messages.kept_here or core.messages.kept_everywhere
@@ -962,7 +964,8 @@ local function ask(window, pane, line, explicit_screen)
   end
 
   local display, session = display_of(pane)
-  if session and session.ask and session.ask.kind == 'placed' then
+  if session and session.state == 'asking' and session.ask and session.ask.kind == 'placed' then
+    -- the turn waits for what they do with the command at their prompt
     say(window, pane, core.messages.placed_first)
     return
   end
@@ -1503,11 +1506,16 @@ local function store_status(pane, rec)
   end
 end
 
+local sync_hint
+
 local function status_changed(window, pane, value)
   local rec = core.parse_status(value)
   if not rec then
     return
   end
+  -- where this shell stands, for a hint that belongs to one prompt
+  global('status_at')[pane_key(pane:pane_id())] = string.format('%s:%d:%s', rec.id, rec.seq, rec.state)
+  sync_hint(window, pane)
   -- a new prompt of the pane the person is in: its directory may be another
   if rec.state == 'prompt' then
     local active
@@ -1575,7 +1583,7 @@ local function hint_for(session)
 end
 
 -- Make what stands in the tab of `pane` what its display says now.
-local function sync_hint(window, pane)
+sync_hint = function(window, pane)
   local n = native()
   if not (n and n.hint) or not pane then
     return
@@ -1593,6 +1601,22 @@ local function sync_hint(window, pane)
   local shown = global('hint')
   local text, gentle = hint_for(session)
   local target = text and person_pane(window, display, tab) or nil
+  -- A placed command stands at one prompt: once the shell says that prompt
+  -- is over (the command runs, or a new prompt came), the hint is over too,
+  -- whenever the display comes to say so.
+  local placed = global('placed')
+  if target and gentle then
+    local at = global('status_at')[pane_key(target)] or ''
+    local mark = session.ask.text .. '\n' .. tostring(target)
+    if placed[key .. '_mark'] ~= mark then
+      placed[key .. '_mark'] = mark
+      placed[key .. '_at'] = at
+    elseif placed[key .. '_at'] ~= at then
+      target, text = nil, nil
+    end
+  elseif not (session and session.ask and session.ask.kind == 'placed') then
+    placed[key .. '_mark'] = ''
+  end
   local want = target and (tostring(target) .. ' ' .. text) or ''
   local have = shown[key] or ''
   if have == want then
