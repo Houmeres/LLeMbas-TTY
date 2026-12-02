@@ -73,7 +73,13 @@ jobs:
           rustflags: ""
       - name: The set-up program (what it installs is checked against the release key)
         run: llembas/tests/setup-test.sh
+      - name: Tests of the line logic (the ask line's editor, the input line, history, suggestions, colours)
+        # first of the Rust steps: it has no dependencies, so a mistake in it is known in a minute
+        run: llembas/ci/cargo-annotated.sh test --locked -p llembas-line
       - name: Build (release)
+        # also when the line logic's tests failed: one run then says both what they found and
+        # whether the terminal compiles (the steps after this one still stop at a failure)
+        if: ${{ !cancelled() }}
         # through the wrapper: a compiler error is then an annotation on the run as well
         run: llembas/ci/cargo-annotated.sh build --release --locked -p wezterm -p wezterm-gui -p wezterm-mux-server
       - name: The binaries carry our names

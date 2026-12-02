@@ -65,6 +65,8 @@ image.workspace = true
 lazy_static.workspace = true
 lfucache.workspace = true
 libc.workspace = true
+# LLeMbas TTY: the logic of the ask line, suggestions and highlighting (llembas/line)
+llembas-line = { path = "../llembas/line" }
 log.workspace = true
 luahelper.workspace = true
 metrics.workspace = true

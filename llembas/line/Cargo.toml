@@ -1,0 +1,17 @@
+# LLeMbas TTY: what the terminal decides about a line of text, with no terminal in it.
+# The ask line's editor, the shell's input line as read from the screen, the terminal's own
+# command history and its suggestions, and the colours of a command line. Nothing here knows
+# about a window, a pane or a font: wezterm-gui/src/llembas/ is the thin part that does, and
+# this crate is the part that is tested (`cargo test -p llembas-line`).
+[package]
+name = "llembas-line"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "LLeMbas TTY: the logic of the ask line, suggestions and highlighting, without a terminal"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]

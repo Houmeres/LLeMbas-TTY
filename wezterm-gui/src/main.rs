@@ -41,6 +41,8 @@ mod download;
 mod frontend;
 mod glyphcache;
 mod inputmap;
+// LLeMbas TTY: what the terminal itself draws for the LLeMbas layer
+mod llembas;
 mod overlay;
 mod quad;
 mod renderstate;
@@ -1209,6 +1211,8 @@ fn run() -> anyhow::Result<()> {
     // headless mux server.
     config::lua::add_context_setup_func(window_funcs::register);
     config::lua::add_context_setup_func(crate::scripting::register);
+    // LLeMbas TTY: `wezterm.llembas`, for the LLeMbas layer
+    config::lua::add_context_setup_func(crate::llembas::lua::register);
     config::lua::add_context_setup_func(crate::stats::register);
 
     stats::Stats::init()?;

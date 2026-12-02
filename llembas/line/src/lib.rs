@@ -1,0 +1,18 @@
+//! LLeMbas TTY: what the terminal decides about a line of text, with no
+//! terminal in it.
+//!
+//! - [`editor`]: the ask line's own small line editor, and how it fits a row.
+//! - [`zone`]: the shell's input line, read from the cells of the screen.
+//! - [`history`]: the terminal's own history of commands it saw run.
+//! - [`suggest`]: what is offered after the cursor, and how much a key takes.
+//! - [`tokens`]: the parts of a shell command line, for its colours.
+//!
+//! Everything takes plain values and returns plain values. Text that came
+//! from a pane, a file or a model is text here and nothing else: it is never
+//! run, and nothing in it survives that could act on a terminal.
+
+pub mod editor;
+pub mod history;
+pub mod suggest;
+pub mod tokens;
+pub mod zone;
