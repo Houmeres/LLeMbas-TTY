@@ -762,7 +762,7 @@ mod tests {
     #[test]
     fn the_engine_as_it_is_run() {
         use std::os::unix::fs::PermissionsExt;
-        use std::path::{Path, PathBuf};
+        use std::path::PathBuf;
 
         let dir = std::env::temp_dir().join(format!(
             "llembas-line-complete-{}-{}",
@@ -781,7 +781,7 @@ mod tests {
         };
         let read =
             |name: &str| -> String { std::fs::read_to_string(dir.join(name)).unwrap_or_default() };
-        let cli = |path: &Path| path.to_str().unwrap().to_string();
+        let cli = |path: &PathBuf| path.to_str().unwrap().to_string();
         let always = || true;
 
         // 1. What the engine is given: its arguments one by one, the line on

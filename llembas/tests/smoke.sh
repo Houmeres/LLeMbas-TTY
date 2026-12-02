@@ -110,16 +110,32 @@ local config = wezterm.config_builder()
 local n = wezterm.llembas
 local out = { 'module=' .. type(n) }
 if type(n) == 'table' then
-  for _, name in ipairs { 'ask_line', 'configure', 'notice', 'set_private', 'command_ended', 'clear_history' } do
+  for _, name in ipairs { 'ask_line', 'configure', 'notice', 'hint', 'complete_status', 'data_dir', 'set_private', 'command_ended', 'clear_history' } do
     out[#out + 1] = name .. '=' .. type(n[name])
   end
   local ok, err = pcall(n.configure, {
-    suggestions = true, highlight = true, ai_complete = false, cli = '', history = true, history_max = 10,
+    suggestions = true, highlight = true, ai_complete = false, cli = '/opt/x/lembas', ac_model = 'local/fast',
+    ac_timeout_ms = 4000, history = true, history_max = 10,
     colors = { ghost = 8, command = '#00ff00', unknown = false },
   })
   out[#out + 1] = 'configure=' .. tostring(ok) .. (ok and '' or (' ' .. tostring(err)))
   local ok2 = pcall(n.set_private, 3, true)
   out[#out + 1] = 'set_private=' .. tostring(ok2)
+  -- a word that stands, set and taken away again; the autocomplete in words
+  local ok3, err3 = pcall(function()
+    n.hint(3, 'Enter runs', true, 4)
+    n.hint(3, nil)
+  end)
+  out[#out + 1] = 'hint=' .. tostring(ok3) .. (ok3 and '' or (' ' .. tostring(err3)))
+  local ok4, status = pcall(n.complete_status)
+  status = ok4 and tostring(status) or ''
+  out[#out + 1] = 'status=' .. tostring(status:find('engine: /opt/x/lembas', 1, true) ~= nil
+    and status:find('model: local/fast', 1, true) ~= nil
+    and status:find('given 4000 ms', 1, true) ~= nil
+    and status:find('AI autocomplete (or AI) is off', 1, true) ~= nil
+    and status:find('not yet', 1, true) ~= nil)
+  local ok5, dir = pcall(n.data_dir)
+  out[#out + 1] = 'data_dir=' .. tostring(ok5 and type(dir) == 'string' and dir:sub(1, 1) == '/')
 end
 require('llembas').apply(config, { autocomplete = true })
 local f = io.open(wezterm.home_dir .. '/native.txt', 'w')
@@ -129,7 +145,7 @@ return config
 LUA
     native_keys="$(clean "$TTY" show-keys --lua 2>"$work/keys-err.txt")"
     native="$(cat "$work/home/native.txt" 2>/dev/null)"
-    expect "wezterm.llembas is there, with every function the layer uses" "$native" '^module=table ask_line=function configure=function notice=function set_private=function command_ended=function clear_history=function configure=true set_private=true$'
+    expect "wezterm.llembas is there, with every function the layer uses" "$native" '^module=table ask_line=function configure=function notice=function hint=function complete_status=function data_dir=function set_private=function command_ended=function clear_history=function configure=true set_private=true hint=true status=true data_dir=true$'
     expect "the layer applies over it" "$native_keys" "llembas-ask"
     if [ -e "$work/home/.local/share/llembas-tty/command-history" ]; then bad "a command history was written though no command ran"; else ok "no command history is written before a command ran"; fi
   else

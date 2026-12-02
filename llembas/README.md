@@ -99,7 +99,9 @@ where each point is in the code (one function or constant each, in `lua/llembas/
 | lists and sets the terminal's two models: `lembas terminal models --json`, `lembas terminal models set --main\|--autocomplete <model>` | `models_args`, `models_set_args`, `terminal_models` | keeps them |
 | exports `LLEMBAS_TTY` (version), `LLEMBAS_TTY_PANE`, `LLEMBAS_TTY_EXECUTABLE`, `LLEMBAS_TTY_STATUS_DIR` to every pane | Rust (identity), `apply` | types into a pane with `$LLEMBAS_TTY_EXECUTABLE cli send-text --pane-id N --no-paste`, reads it with `cli get-text` |
 | the shell integration writes the pane's status record at every prompt and when a command starts: `$LLEMBAS_TTY_STATUS_DIR/pane-<n>.status` and the user variable `llembas_tty_status`; the layer writes the file from the variable for a shell that could not (`via=uservar`) | `shell/llembas-tty.sh`, `parse_status`, `status_text`, `status_dir`, `status_dir_of` | waits for it after typing a command |
-| asks for the rest of a line: the line on standard input of `lembas complete --shell <bash\|zsh\|fish> [--cwd <dir>] --timeout-ms 2500` | `wezterm-gui/src/llembas/complete.rs` | prints only the rest; nothing means no suggestion |
+| asks for the rest of a line: the line on standard input (then closed) of `lembas complete --shell <bash\|zsh\|fish> --cwd <dir> --timeout-ms <n> [--model <id>]`, with `LLEMBAS_TTY` set; `--cwd` is always given (the engine requires it): the pane's directory, else the home directory | `llembas_line::complete` (`args`, `run`, `decide`), `wezterm-gui/src/llembas/complete.rs` | prints only the rest; nothing means no suggestion; what it writes to standard error is the sentence shown by *autocomplete status* |
+| reads and writes what the person chose (contract 3, `terminal_settings`): `lembas terminal settings --cwd <dir> --json` → `{ effective = { <key> = <value> }, from = { <key> = "default" \| "global" \| "<directory>" }, directory = { path } \| null }`; `lembas terminal settings set (--global \| --cwd <dir>) <key>=<value>` (`default` removes it); `lembas terminal settings forget --cwd <dir>`. Keys: `ai`, `autocomplete`, `suggestions`, `highlight` (`true`/`false`), `mode`, `main_model`, `autocomplete_model`, `display_width` (a part of the pane, written `0.40`; percent is read too) | `SETTINGS`, `settings_args`, `settings_set_args`, `settings_forget_args`, `settings_entry`, `setting_value`, `setting_text` | keeps them, for the machine and by directory |
+| shows a hint while a command placed at the prompt waits for the person (contract 3, `terminal_placed`): `lembas_ask` = `placed <the command>` | `PLACED_KIND`, `parse_ask`, `messages.placed` | places the command without Enter and watches the status record: a new prompt with `ran=1` is "ran", one without is "dismissed" |
 
 The status directory is `<runtime directory>/llembas-tty/status-<process id of the terminal>`:
 two terminals number their panes alike, so each keeps its records apart. Directories of
@@ -117,6 +119,46 @@ named `context-<unix seconds>-<random>.json`:
 It is still version 1 (which the CLI reads): `exit` is `null`, and the blocks carry no
 `seq`. Files older than ten minutes are removed the next time one is written.
 
+### Settings: when the engine is asked
+
+`init.lua` (*What the person chose, remembered*). `M.value(key)` is the one place a setting
+is read: the store's value for the directory that applies (`directory`, then `global`), else
+what was chosen in this run (`session`: a CLI without the store, or a write it refused),
+else the options (`config`). A store value whose source is `default` is not used: the
+options are the defaults.
+
+- Nothing is read at start-up. `settings_awake`: from the first key or palette entry of
+  LLeMbas in this run — or from the first prompt, when the empty file `settings-chosen` in
+  the terminal's data directory says the person chose something through the terminal before
+  (written at the first successful `set`).
+- `follow(pane)` makes the settings of the active pane's directory the ones that apply: at a
+  new prompt of the active pane (the status record), at `update-status` (the active pane
+  changed) and at every key of LLeMbas. What the store said of a directory is kept for a
+  minute (`wezterm.GLOBAL`, at most 64 directories); the whole of it is dropped after one of
+  our own writes. A directory whose shell reports another host is not asked about.
+- Every call of the engine is `wezterm.run_child_process` inside an event handler, which is
+  asynchronous: the window's thread is never held.
+- A change of the applying settings goes to the terminal's own part (`configure`), to the
+  ask line's prefix and to the next display's arguments (`-m`, `--mode`, the split's size).
+  A display that runs is not changed by a change of directory.
+
+### A word that stands
+
+`wezterm.llembas.hint(pane id, text | nil, gentle, source pane id)` keeps a word at the
+cursor's row of a pane until it is taken away, or until the source pane (the display) is
+gone. `sync_hint` in `init.lua` makes it what the display says now (`lembas_ask`): at the
+display's user variables and at `update-status`. An approval or a question may be drawn
+reversed over the end of the row, as a notice is; a *gentle* hint (a placed command) is
+drawn only beside what the row shows or on the empty row below, and not at all otherwise.
+
+### Whether the input at the prompt is empty
+
+The engine places a command only at an empty prompt. The shell's hook cannot say how much is
+typed (it runs before the line is edited), so the status record carries no such field. What
+is typed is known at one place only: the terminal's screen, where the shell integration
+marks the input cells. The engine reads it there, as it reads everything of a pane:
+`cli get-text` of the cursor's row (with `cli list --format json` for the cursor).
+
 ## What the terminal draws on the input line
 
 `wezterm-gui/src/llembas/decorate.rs`, at the moment a pane is painted: the rows near the
@@ -132,6 +174,14 @@ input line is longer than three rows, under an overlay (search, copy mode, the a
 and when the options are off. The suggestion is drawn only in the pane that has the
 keyboard, over blank cells only. Whether a command or a path exists is looked up only for a
 local pane whose shell reports this machine as its host.
+
+The AI's suggestion: `llembas_line::complete::decide` says whether the line is asked about
+and, when not, why (`Skip`); `Tracker` allows one request at a time and remembers the answer
+for a line; `run` starts the engine (standard library only, so `cargo test -p llembas-line`
+runs it against a stand-in script); `Log` keeps the last eight attempts in memory for
+`wezterm.llembas.complete_status()`. The pane's directory is decoded from the path of the
+address its shell reported (`dir_of_url_path`): the URL library's own conversion to a file
+path refuses every address that names a host, and the shell integration always names one.
 
 ## Checking a change without building
 

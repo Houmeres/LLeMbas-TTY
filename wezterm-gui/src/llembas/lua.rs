@@ -169,7 +169,9 @@ pub fn register(lua: &Lua) -> anyhow::Result<()> {
                     })
                 };
                 state::set_hint(pane_id, hint);
-                Mux::notify_from_any_thread(MuxNotification::PaneOutput(pane_id));
+                if Mux::try_get().is_some() {
+                    Mux::notify_from_any_thread(MuxNotification::PaneOutput(pane_id));
+                }
                 Ok(true)
             },
         )?,

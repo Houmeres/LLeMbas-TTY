@@ -35,10 +35,16 @@ WezTerm — see `LICENSE.md`.
   its own: it shows what LLeMbas says, the tools it uses that are not the shell, and what it
   asks you. `Ctrl+Shift+D` hides and shows it.
 - **Commands happen in your pane.** When LLeMbas runs a command it is typed at your prompt
-  as if you typed it, and its output is in your scrollback. In *manual* mode every command
-  is asked first; `Ctrl+Shift+Y` allows, `Ctrl+Shift+J` denies, from your own pane. In *auto*
-  mode the commands the CLI's rules allow are typed without asking. There are no file-edit
-  tools here: this is for terminal work, and the CLI or the IDE are a key away.
+  as if you typed it, and its output is in your scrollback. In *manual* mode the command is
+  placed at your prompt and not entered: `Enter` runs it, you may change it first, and
+  `Ctrl+C` (or clearing the line) dismisses it — a dimmed hint beside it says so, and no
+  approval card stands in the way. In *auto* mode the commands the CLI's rules allow are
+  typed and entered without asking. (With a LLeMbas CLI older than 2.0.0-beta.20, manual mode
+  asks in the display before typing: `Ctrl+Shift+Y` allows, `Ctrl+Shift+J` denies, from your
+  own pane.) Whatever else LLeMbas asks — a question, a permission for a tool that is not
+  the shell — stands at your cursor's row with the keys that answer it, until it is answered.
+  There are no file-edit tools here: this is for terminal work, and the CLI or the IDE are a
+  key away.
 - **The CLI itself, whole.** `Ctrl+Shift+S` opens `lembas` in a new tab, in the pane's
   directory, exactly as if you had typed it.
 - **AI on and off.** `Ctrl+Shift+I` switches all of it at any moment; the option `ai` says
@@ -52,28 +58,37 @@ WezTerm — see `LICENSE.md`.
     else just goes on typing;
   - *colours*: the command (when it exists), options, strings, variables, the signs between
     commands, comments, and paths that exist;
-  - *AI autocomplete*, off unless you turn it on: when your history has nothing for the
-    line, LLeMbas is asked after a pause and its answer shows in the same place, in italics.
+  - *AI autocomplete*, off unless you turn it on (*LLeMbas: AI autocomplete on/off* in the
+    command palette; choose its model with *LLeMbas: choose autocomplete model*): when your
+    history has nothing for the line, LLeMbas is asked after a pause and its answer shows in
+    the same place, in italics. *LLeMbas: autocomplete status* says in words whether it is
+    on, which engine and model it uses, and what the last attempts gave — a suggestion,
+    nothing, a timeout, or the engine's own error sentence.
+- **Your choices are remembered** — for this machine, and for a working directory where you
+  want it different there. See *Settings* below.
 
 | Key | Command palette (`Ctrl+Shift+P`) | What it does |
 |---|---|---|
 | `Ctrl+Shift+A` | LLeMbas: ask the model | The ask line. The question goes with the *terminal context* of your pane (below). |
 | | LLeMbas: ask about this screen | The same, with what is visible on the screen instead of the last commands — also from a full-screen program. |
 | `Ctrl+Shift+S` | LLeMbas: open the CLI | `lembas`, whole, in a new tab. |
-| `Ctrl+Shift+I` | LLeMbas: AI on/off | The switch. |
+| `Ctrl+Shift+I` | LLeMbas: AI on/off — here / — everywhere | The switch. |
 | `Ctrl+Shift+Y` | LLeMbas: approve (allow once) | Answers what LLeMbas asks, from your pane. |
 | | LLeMbas: approve always | Where the question offers it (never for a command typed into your pane). |
 | `Ctrl+Shift+J` | LLeMbas: deny | |
 | `Ctrl+Shift+G` | LLeMbas: stop the turn | |
 | | LLeMbas: new conversation | A tab has one conversation, which goes on until you start a new one. |
 | `Ctrl+Shift+D` | LLeMbas: show/hide the display | Hidden, it runs on behind your pane. |
-| | LLeMbas: choose model | The terminal's own chat model, from your server's list. |
-| | LLeMbas: choose autocomplete model | The terminal's own autocomplete model. |
-| | LLeMbas: choose mode | *manual* or *auto*. |
+| | LLeMbas: choose model — here / — everywhere | The terminal's own chat model, from your server's list. |
+| | LLeMbas: choose autocomplete model — here / — everywhere | The terminal's own autocomplete model. |
+| | LLeMbas: choose mode — here / — everywhere | *manual* or *auto*. |
+| | LLeMbas: display width — here / — everywhere | The display's part of the pane, from the next time it opens. |
 | `Ctrl+Shift+H` | LLeMbas: private pane on/off | Nothing of the pane is passed on, and its commands are not remembered. |
-| | LLeMbas: suggestions on/off | |
-| | LLeMbas: syntax highlighting on/off | |
-| | LLeMbas: AI autocomplete on/off | |
+| | LLeMbas: suggestions on/off — here / — everywhere | |
+| | LLeMbas: syntax highlighting on/off — here / — everywhere | |
+| | LLeMbas: AI autocomplete on/off — here / — everywhere | |
+| | LLeMbas: settings | What applies in this pane and where each value comes from; forgets this directory's own. |
+| | LLeMbas: autocomplete status | The AI's autocomplete in words: on or off, engine, model, the last attempts. |
 | | LLeMbas: clear command history | |
 | | LLeMbas: log in | `lembas login`, in a new tab. |
 | `Ctrl+Shift+E` | LLeMbas: open LLeMbas IDE here | LLeMbas IDE in a new tab, in the pane's directory. |
@@ -136,8 +151,44 @@ CLI's business; it never types at a password prompt.
 
 **AI autocomplete**, when you turned it on: the line you are typing is sent to
 `lembas complete` after a pause, when your own history has no suggestion for it — never an
-empty line, a line that starts with a space, a private pane, or a shell on another machine.
-What comes back is shown as text; nothing runs until you take it and press Enter.
+empty line, a line of fewer than three characters, a line that starts with a space, a
+private pane, or a shell on another machine. What comes back is shown as text; nothing runs
+until you take it and press Enter. The engine is given ten seconds for an answer
+(`autocomplete_timeout_ms`): a model on your own machine may have to be loaded for the first
+one. The last few attempts — the start of the line, how long it took, what came back — are
+kept in memory for *LLeMbas: autocomplete status* and go when the terminal closes.
+
+## Settings
+
+What you switch and choose in the terminal is remembered: AI on or off, AI autocomplete,
+suggestions, highlighting, the mode, the chat model, the autocomplete model and the display's
+width. Each is in the command palette twice:
+
+- **… — here** keeps it for the working directory of the pane you are in;
+- **… — everywhere** keeps it for this machine.
+
+A directory's own value wins over the machine's there. A key (`Ctrl+Shift+I`, or one you gave
+to `model` or `mode`) keeps the choice *here* when this directory already has settings of
+its own, and *everywhere* otherwise; the word shown at your cursor says which. The settings
+of the directory of the pane you are in apply: change directory, or pane, and the
+suggestions, the colours, the autocomplete, the model and mode on the ask line and what the
+next display starts with follow.
+
+**LLeMbas: settings** lists what applies now and where each value comes from — *here* (with
+the directory), *everywhere*, or the configuration — and has a line that forgets this
+directory's own settings.
+
+They are kept by the LLeMbas CLI in its own directory on this machine (its README has the
+path and the commands: `lembas terminal settings`), not in the working directory, and are
+sent nowhere. Nothing is read until your first LLeMbas key or palette entry; once you have
+chosen something through the terminal, they are read at the first prompt, so that they hold
+from the start. The options in your configuration file are the starting values only: a value
+you set through the terminal wins over the file, until you remove it (*LLeMbas: settings*,
+or `lembas terminal settings set … <key>=default`).
+
+With a LLeMbas CLI that has no such store (before 2.0.0-beta.20) everything works as before:
+a choice holds until the terminal closes, and the terminal says once that remembering it
+needs a newer CLI.
 
 **Kept on this machine, sent nowhere:**
 
@@ -191,6 +242,8 @@ require('llembas').apply(config, {
     ide = { key = 'E', mods = 'CTRL|SHIFT' },
     ask_screen = false, always = false, new = false, model = false, mode = false,
   },
+  -- (ai, mode, display.width, suggestions, highlight and autocomplete are starting values:
+  --  what you choose in the terminal is remembered and wins - see Settings)
   display = { width = 0.33 },  -- of the pane it opens beside
   mode = 'manual',         -- the mode a display starts in; or 'auto'
   context = {
@@ -203,6 +256,7 @@ require('llembas').apply(config, {
   suggestions = true,      -- the rest of the line from your own command history
   highlight = true,        -- the command line in colours
   autocomplete = false,    -- AI: true, drawn by the terminal; 'shell', by the shell integration
+  autocomplete_timeout_ms = 10000,  -- how long LLeMbas is given for the rest of a line
   history = { enabled = true, max = 5000 },
   colors = {               -- a number of your colour scheme's palette, '#rrggbb', or false
     prefix = 6, ghost = 8, notice = 3,

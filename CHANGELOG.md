@@ -3,6 +3,62 @@
 What changed in each release of LLeMbas TTY. WezTerm's own changes are in
 `docs/changelog.md`, as upstream keeps them.
 
+## Unreleased
+
+### Fixed
+
+- **AI autocomplete never asked.** The terminal started the engine without the pane's
+  directory, which the engine requires: the directory was taken from what the shell
+  integration reports (`file://<host><directory>`) in a way that fails for every address
+  that names a host — which is every one the integration writes. The engine ended with a
+  usage error, its error output was discarded, and nothing was shown: no suggestion, no
+  request to the server, no word about it. The directory is now read correctly (so are the
+  paths that the highlighting marks as existing, which had the same fault for relative
+  paths), and when there is none the person's home is given.
+- **What an attempt gave is never silent.** The engine's own sentence — not logged in, no
+  model chosen, a timeout — is kept and shown by *LLeMbas: autocomplete status*, and written
+  to the terminal's log.
+- **The engine is given time.** It was stopped after 2.5 seconds, before a model on the
+  person's own machine could be loaded for its first answer; and a request that is closed
+  stops the loading. Now ten seconds by default, and an option: `autocomplete_timeout_ms`.
+- The autocomplete model chosen in the terminal is passed to the engine with each request.
+- **What LLeMbas asks stands until it is answered.** The word at the cursor's row that says
+  an approval or a question waits, with its keys, was gone after four seconds; it now stays
+  for as long as the display asks, moves with you to another pane of the tab, and goes when
+  it is answered or the display closes.
+
+### Added
+
+- **Settings are remembered, for this machine and for a working directory.** Every switch
+  and choice — AI, AI autocomplete, suggestions, highlighting, mode, chat model,
+  autocomplete model, display width — is in the command palette twice: *— here* for the
+  pane's directory, *— everywhere* for the machine; the directory's own wins. A key keeps
+  the choice where this directory's settings already are. The settings of the active pane's
+  directory apply, and follow you from directory to directory. Kept by the LLeMbas CLI
+  (`lembas terminal settings`, CLI 2.0.0-beta.20 or newer) in its own directory on this
+  machine; with an older CLI a choice holds until the terminal closes, said once. The
+  options in the configuration file are the starting values: a value set through the
+  terminal wins.
+- **LLeMbas: settings** — what applies in this pane and where each value comes from, with a
+  line that forgets the directory's own.
+- **LLeMbas: autocomplete status** — whether the AI's autocomplete is on and by whose
+  choice, the engine and model it would use, and the last attempts: when, for which line,
+  how long, and what came back.
+- **LLeMbas: display width** — the display's part of the pane.
+- **Manual mode without an approval card** (with a CLI that places commands, 2.0.0-beta.20
+  or newer): the command is put at your prompt and not entered; a dimmed hint — *Enter runs
+  · edit freely · Ctrl+C dismisses* — is drawn beside it, or on the empty row below, never
+  over it, and goes when you have decided. Nothing of the hint is written to the pane.
+
+### For developers
+
+- `llembas-line` gains `complete`: whether a line is asked about and why not, the directory
+  in a reported address, one request at a time, the engine's command line and its run, and
+  the attempts in words — tested in CI with a stand-in engine that records its arguments,
+  its input and its environment.
+- `wezterm.llembas.hint`, `.complete_status`, `.data_dir`; `configure` takes `ac_model` and
+  `ac_timeout_ms`.
+
 ## 1.0.0-beta.4 — 2026-12-02
 
 ### Changed
