@@ -15,6 +15,8 @@ function F.new(env)
     logs = {},
     spawned = {},
     child_results = env.child_results or {},
+    -- the terminal's own drawing part, when a test gives one (see F.native)
+    llembas = env.native,
   }
 
   -- wezterm.action.Name(args) and wezterm.action.Name { … } give a table
@@ -96,6 +98,35 @@ function F.new(env)
   return w
 end
 
+-- The terminal's own part (`wezterm.llembas`), recording what it is asked.
+function F.native()
+  local n = { calls = {} }
+  for _, name in ipairs { 'ask_line', 'configure', 'notice', 'set_private', 'command_ended', 'clear_history' } do
+    n[name] = function(...)
+      n.calls[#n.calls + 1] = { name, ... }
+      return true
+    end
+  end
+  function n.last(name)
+    for i = #n.calls, 1, -1 do
+      if n.calls[i][1] == name then
+        return n.calls[i]
+      end
+    end
+    return nil
+  end
+  function n.count(name)
+    local c = 0
+    for _, call in ipairs(n.calls) do
+      if call[1] == name then
+        c = c + 1
+      end
+    end
+    return c
+  end
+  return n
+end
+
 -- A pane that records what is sent to it.
 function F.pane(spec)
   local p = {
@@ -141,6 +172,9 @@ function F.pane(spec)
   function p:tab()
     return spec.tab
   end
+  function p:activate()
+    self.activated = (self.activated or 0) + 1
+  end
   function p:send_text(text)
     self.sent[#self.sent + 1] = { 'text', text }
   end
@@ -151,15 +185,22 @@ function F.pane(spec)
     self.splits[#self.splits + 1] = args
     local new = F.pane { id = (spec.next_id or 100) + #self.splits }
     self.last_split = new
+    if spec.tab then
+      table.insert(spec.tab.list, new)
+      new.spec.tab = spec.tab
+    end
     return new
   end
   return p
 end
 
-function F.tab(panes)
-  local t = { list = panes }
+function F.tab(panes, id)
+  local t = { list = panes, id = id or 1 }
   function t:panes()
     return self.list
+  end
+  function t:tab_id()
+    return self.id
   end
   for _, p in ipairs(panes) do
     p.spec.tab = t
@@ -173,7 +214,14 @@ function F.window(id)
     return self.id
   end
   function win:perform_action(action, pane)
+    -- an action that takes nothing is given by its name alone (act.TogglePaneZoomState)
+    if type(action) == 'function' then
+      action = action()
+    end
     self.actions[#self.actions + 1] = { action = action, pane = pane }
+  end
+  function win:active_pane()
+    return self.active
   end
   function win:set_right_status(text)
     self.status = text

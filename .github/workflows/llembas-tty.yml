@@ -54,6 +54,8 @@ jobs:
           sudo apt-get install -y lua5.4 luajit zsh shellcheck yamllint desktop-file-utils appstream
       - name: The LLeMbas layer's tests (Lua 5.4 and LuaJIT)
         run: scripts/test-lua.sh --all
+      - name: The shell integration's status record (bash and zsh, each on a terminal of its own)
+        run: llembas/tests/shell-test.sh
       - name: Shell scripts, the workflow, the desktop file
         run: |
           shellcheck scripts/*.sh llembas/packaging/*.sh llembas/tests/*.sh llembas/ci/*.sh \
