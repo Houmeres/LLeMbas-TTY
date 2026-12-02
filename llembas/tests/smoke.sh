@@ -60,10 +60,12 @@ if [ -S "$sock" ]; then ok "the server listens in its own runtime directory ($AP
 
 cli() { clean "$TTY" cli --no-auto-start "$@"; }
 # shellcheck disable=SC2016  # the pane's shell expands these, not this one
-pane="$(cli spawn --new-window -- sh -c 'echo "id=[$'"$P"'_PANE] tty=[$LLEMBAS_TTY] exe=[$'"$P"'_EXECUTABLE] sock=[$'"$P"'_UNIX_SOCKET] term=[$TERM_PROGRAM] wez=[${WEZTERM_PANE-unset}/${WEZTERM_UNIX_SOCKET-unset}]"; exec cat')"
+pane="$(cli spawn --new-window -- sh -c 'printf "%s\n" "id=[$'"$P"'_PANE]" "tty=[$LLEMBAS_TTY]" "exe=[$'"$P"'_EXECUTABLE]" "sock=[$'"$P"'_UNIX_SOCKET]" "term=[$TERM_PROGRAM]" "wez=[${WEZTERM_PANE-unset}/${WEZTERM_UNIX_SOCKET-unset}]"; exec cat')"
 expect "cli spawn gives a pane id" "$pane" '^[0-9]+$'
 sleep 1
-text="$(cli get-text --pane-id "$pane")"
+# One value a line, and the lines joined again: a pane is 80 columns wide and wraps a long path,
+# which is the pane's doing and not what is under test.
+text="$(cli get-text --pane-id "$pane" | tr -d '\n')"
 expect "the pane knows its own id" "$text" "id=\[$pane\]"
 expect "TERM_PROGRAM stays WezTerm" "$text" 'term=\[WezTerm\]'
 if [ "$P" = LLEMBAS_TTY ]; then
