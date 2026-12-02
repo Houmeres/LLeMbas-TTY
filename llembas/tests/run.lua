@@ -428,6 +428,71 @@ end
 
 local LIM = { blocks = 5, output_lines = 200, output_bytes = 16384 }
 
+test('looks_secret: the table of cases the Rust side is held to as well', function()
+  local held, ordinary = 0, 0
+  for line in io.lines(here .. '/secrets.txt') do
+    local sign, text = line:match('^([+-]) (.*)$')
+    if sign == '+' then
+      held = held + 1
+      check(core.looks_secret(text) == true, 'missed: ' .. text)
+    elseif sign == '-' then
+      ordinary = ordinary + 1
+      check(core.looks_secret(text) == false, 'taken for a secret: ' .. text)
+    end
+  end
+  check(held >= 80 and ordinary >= 150, string.format('the table was read: %d and %d cases', held, ordinary))
+  eq(core.looks_secret(''), false, 'nothing')
+  eq(core.looks_secret(nil), false, 'not text')
+  eq(core.looks_secret('export HESLO_TOKEN=žltý'), true, 'a value that is not ASCII')
+  eq(core.looks_secret('echo žltý kôň'), false, 'text that is not ASCII is only text')
+end)
+
+test('a context file: a command that looks as if it holds a secret is left out, with its output', function()
+  local fetched = {}
+  local function fetch(z)
+    fetched[#fetched + 1] = z.text
+    return z.text
+  end
+  local zones = {
+    zone('Prompt', 0, '$ '),
+    zone('Input', 0, 'export GITHUB_TOKEN=abc123'),
+    zone('Prompt', 1, '$ '),
+    zone('Input', 1, 'mysql -u root -pS3cretWord shop'),
+    zone('Output', 2, 'ERROR 1045: Access denied for S3cretWord\n', 3),
+    zone('Prompt', 4, '$ '),
+    zone('Input', 4, 'env | sort'),
+    zone('Output', 5, 'HOME=/home/u\nAPI_KEY=abc123\nLANG=C\n', 8),
+    zone('Prompt', 9, '$ '),
+    zone('Input', 9, 'git status'),
+    zone('Output', 10, 'clean\n', 11),
+    zone('Prompt', 12, '$ '),
+  }
+  local blocks = core.blocks_from_zones(zones, fetch, LIM)
+  eq(#blocks, 4, 'four commands ran')
+  eq(blocks[1].command, core.SECRET_COMMAND, 'the export is not there, only that there was one')
+  eq(blocks[2].command, core.SECRET_COMMAND, 'nor the password on a command line')
+  eq(blocks[2].output, '', 'and what it printed goes with it')
+  eq(blocks[3].command, 'env | sort', 'an ordinary command stays')
+  eq(blocks[3].output, 'HOME=/home/u\n' .. core.SECRET_LINE .. '\nLANG=C', 'a line of its output that holds one is left out')
+  eq(blocks[4].command, 'git status', 'the next command is as it was')
+  eq(blocks[4].output, 'clean', 'with its output')
+  local json = core.encode_context(core.context { pane = 1, cwd = '/p', blocks = blocks })
+  check(not json:find('abc123', 1, true) and not json:find('S3cretWord', 1, true), 'nothing of a secret is in the file')
+  for _, text in ipairs(fetched) do
+    check(not text:find('Access denied', 1, true), 'the output of such a command is not even read')
+  end
+  -- a command over several lines, the secret on its second
+  local multi = core.blocks_from_zones({
+    zone('Input', 0, 'curl https://example.org \\\n  -H "Authorization: Bearer abc123def456"', 1),
+    zone('Output', 2, 'ok\n'),
+    zone('Prompt', 3, '$ '),
+  }, text_of, LIM)
+  eq(multi[1].command, core.SECRET_COMMAND, 'found on any of its lines')
+  eq(core.scrub 'a\nPASSWORD=hunter2\nb\n', 'a\n' .. core.SECRET_LINE .. '\nb\n', 'the screen, a line at a time')
+  eq(core.scrub 'plain', 'plain', 'nothing to leave out')
+  eq(core.scrub '', '', 'empty')
+end)
+
 test('blocks_from_zones: commands and their output', function()
   local zones = {
     zone('Prompt', 0, '$ '),
@@ -1526,6 +1591,19 @@ test('a CLI that is too old: said in words', function()
   eq(pane.read_zones, nil, 'nothing read')
   check(described(win):find('2.0.0-beta.17', 1, true), 'names the version it found')
   check(described(win):find('lembas update', 1, true), 'and how to update')
+end)
+
+test('ask: a screen with a secret on it goes without that line', function()
+  local dir = fresh_dir 'scrub'
+  with_cli(dir)
+  local _, w = new_layer {}
+  local pane = fake.pane { id = 1, screen = '$ export API_KEY=abc123\n$ make\nerror: it broke\n' }
+  fake.tab { pane }
+  w.emit('llembas-ask-line', fake.window(), pane, 'why?')
+  local text = read_file(context_files(dir)[1])
+  check(not text:find('abc123', 1, true), 'the key is not in the file')
+  check(text:find('left out', 1, true) ~= nil, 'that a line was left out is')
+  check(text:find('error: it broke', 1, true) ~= nil, 'the rest of the screen is')
 end)
 
 test('ask: no shell integration gives the screen', function()

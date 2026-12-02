@@ -6,6 +6,8 @@
 //! - [`history`]: the terminal's own history of commands it saw run.
 //! - [`mark`]: the input mark, by which LLeMbas knows a prompt is empty.
 //! - [`migrate`]: what is carried over from the terminal's earlier name.
+//! - [`secret`]: whether a command line looks as if it holds a secret - such
+//!   a line is not sent for a completion and not kept in the history.
 //! - [`suggest`]: what is offered after the cursor, and how much a key takes.
 //! - [`tokens`]: the parts of a shell command line, for its colours.
 //! - [`complete`]: asking LLeMbas for the rest of a line - whether to, how the
@@ -20,6 +22,7 @@ pub mod editor;
 pub mod history;
 pub mod mark;
 pub mod migrate;
+pub mod secret;
 pub mod suggest;
 pub mod tokens;
 pub mod zone;

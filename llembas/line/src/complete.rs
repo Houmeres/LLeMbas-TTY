@@ -10,7 +10,7 @@
 //! What comes back from the engine is a model's text: it is cleaned to one
 //! plain line ([`crate::suggest`]) and only ever offered, never run.
 
-use crate::suggest;
+use crate::{secret, suggest};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -81,6 +81,9 @@ pub enum Skip {
     LeadingSpace,
     TooShort,
     TooLong,
+    /// The line looks as if it holds a secret ([`crate::secret`]): a
+    /// password, a token, a key. It is not sent anywhere.
+    Secret,
     /// The terminal's own history had a suggestion: that one is shown.
     History,
 }
@@ -100,6 +103,7 @@ impl Skip {
             Skip::LeadingSpace => "the line starts with a space",
             Skip::TooShort => "the line was shorter than 3 characters",
             Skip::TooLong => "the line was too long",
+            Skip::Secret => secret::SENTENCE,
             Skip::History => "your own command history had a suggestion, and that one is shown",
         }
     }
@@ -148,6 +152,11 @@ pub fn decide<'a>(c: &Conditions, typed: &'a str) -> Result<&'a str, Skip> {
     }
     if typed.len() > MAX_BYTES || typed.chars().any(|c| c == '\n' || c == '\r') {
         return Err(Skip::TooLong);
+    }
+    // before anything else could send it: a line that looks as if it holds a
+    // secret never reaches the engine, whatever else is on
+    if secret::looks_secret(typed) {
+        return Err(Skip::Secret);
     }
     if c.history {
         return Err(Skip::History);
@@ -617,6 +626,46 @@ mod tests {
     }
 
     #[test]
+    fn a_line_that_holds_a_secret_is_never_asked_about() {
+        let c = all_on();
+        for line in [
+            "export GITHUB_TOKEN=abc123",
+            "mysql -u root -pS3cretWord shop",
+            "curl -H 'Authorization: Bearer abc123def456' https://example.org",
+            "git clone https://alice:hunter2@example.org/repo.git",
+            "cli --password hunter2",
+            "cli --token abc123",
+        ] {
+            assert_eq!(decide(&c, line), Err(Skip::Secret), "{}", line);
+        }
+        // also when the history would have had a suggestion for it
+        let with_history = Conditions { history: true, ..c };
+        assert_eq!(
+            decide(&with_history, "export GITHUB_TOKEN=abc123"),
+            Err(Skip::Secret)
+        );
+        // the name alone is not the secret
+        assert_eq!(
+            decide(&c, "export GITHUB_TOKEN="),
+            Ok("export GITHUB_TOKEN=")
+        );
+        assert_eq!(
+            Skip::Secret.sentence(),
+            "the line looks like it holds a secret"
+        );
+        let mut log = Log::default();
+        log.skip(SystemTime::UNIX_EPOCH, Skip::Secret);
+        let status = log.status(SystemTime::UNIX_EPOCH, "/bin/lembas", "", 0);
+        assert!(
+            status.contains("not asked")
+                && status.contains("the line looks like it holds a secret"),
+            "{}",
+            status
+        );
+        assert!(!status.contains("abc123"), "and never the line itself");
+    }
+
+    #[test]
     fn what_keeps_a_line_from_being_asked_about() {
         let typed = "git che";
         let with = |f: &dyn Fn(&mut Conditions)| {
@@ -651,6 +700,7 @@ mod tests {
             Skip::LeadingSpace,
             Skip::TooShort,
             Skip::TooLong,
+            Skip::Secret,
             Skip::History,
         ] {
             assert!(!skip.sentence().is_empty());

@@ -84,6 +84,17 @@ What is carried over, once, at the first start of the renamed terminal:
   question opens a new one and closes the old pane, and the shell that keeps a failed
   display's last sentence on screen no longer reads from the pane.
 
+- **AI autocomplete sent secrets typed on the command line.** With AI autocomplete on, any
+  line you paused on was sent for a completion — also `export SOME_KEY=…`, a password given
+  to a database client, an `Authorization` header, a URL with a password in it. The terminal
+  now looks at every line itself, before it goes anywhere: a line that looks as if it holds
+  a secret is **not sent** (the autocomplete status says "not asked: the line looks like it
+  holds a secret"), is **not kept in the terminal's command history** (a history file from
+  an earlier version is cleaned of such lines when it is next read), and is **left out of
+  what is passed on with a question**, together with its output; a line of output or of the
+  screen that looks so is left out too. The README lists exactly what is recognised and what
+  cannot be (*Secrets on a command line*).
+
 ### Added
 
 - **`Ctrl+Tab` on the ask line switches the mode**, manual ↔ auto. What stands before your

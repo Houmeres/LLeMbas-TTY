@@ -5,8 +5,10 @@
 //! What is kept of a command: its text, how it ended, the directory it ran in
 //! and when. What is never kept: a line that starts with a space (the shells'
 //! own way of saying "do not remember this"), a line of several lines, a
-//! command that was not found, anything with a control character in it. A
-//! pane marked private records nothing, which is the caller's to see to.
+//! command that was not found, anything with a control character in it, and
+//! a line that looks as if it holds a secret ([`crate::secret`]): what is not
+//! kept is never offered back and never goes anywhere later. A pane marked
+//! private records nothing, which is the caller's to see to.
 //!
 //! The file is the person's alone (mode 0600), one command a line, appended
 //! to as commands run and rewritten smaller when it has grown.
@@ -43,6 +45,7 @@ pub fn accepts(command: &str, exit: i32) -> bool {
     !trimmed.is_empty()
         && trimmed.len() <= MAX_COMMAND_BYTES
         && !trimmed.chars().any(|c| c.is_control())
+        && !crate::secret::looks_secret(trimmed)
 }
 
 fn escape(text: &str) -> String {
@@ -215,7 +218,10 @@ fn private_options() -> std::fs::OpenOptions {
 }
 
 /// Read the history file. A file that is not there is an empty history. When
-/// the file has grown to more than twice what is kept, it is rewritten.
+/// the file has grown to more than twice what is kept, it is rewritten; and
+/// so it is when it holds a line that is not kept (one that looks as if it
+/// holds a secret, written before that was looked for): such a line does not
+/// stay on disk.
 pub fn load(path: &Path, max: usize) -> std::io::Result<History> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -223,7 +229,11 @@ pub fn load(path: &Path, max: usize) -> std::io::Result<History> {
         Err(err) => return Err(err),
     };
     let (history, lines) = History::parse(&text, max);
-    if lines > max.saturating_mul(2) + 16 {
+    // a line that is no entry: among them one `from_line` does not keep
+    let unkept = text
+        .lines()
+        .any(|line| !line.is_empty() && !line.starts_with('#') && Entry::from_line(line).is_none());
+    if unkept || lines > max.saturating_mul(2) + 16 {
         save(path, &history)?;
     }
     Ok(history)
@@ -324,6 +334,40 @@ mod tests {
         assert!(!accepts("echo \u{1b}[31m", 0), "a control character");
         let long: String = std::iter::repeat('a').take(MAX_COMMAND_BYTES + 1).collect();
         assert!(!accepts(&long, 0));
+        // a line that looks as if it holds a secret
+        assert!(!accepts("export GITHUB_TOKEN=abc123", 0));
+        assert!(!accepts("mysql -u root -pS3cretWord shop", 0));
+        assert!(!accepts("curl -u alice:hunter2 https://example.org", 1));
+        assert!(accepts("export GITHUB_TOKEN=$(gh auth token)", 0));
+        assert!(accepts("mysql -u root -p shop", 0));
+    }
+
+    #[test]
+    fn a_secret_is_neither_kept_nor_left_in_the_file() {
+        let mut h = History::new(10);
+        assert!(h.add(entry("git status", 0)));
+        assert!(!h.add(entry("export GITHUB_TOKEN=abc123", 0)));
+        assert_eq!(h.len(), 1);
+        assert_eq!(h.suggest("export"), None, "never offered back");
+
+        // a file from before this was looked for
+        let dir = scratch("secret");
+        let path = dir.join("history");
+        let old = format!(
+            "{}\n{}\n{}\n{}\n",
+            HEADER,
+            entry("git status", 0).to_line(),
+            entry("export GITHUB_TOKEN=abc123", 0).to_line(),
+            entry("ls -la", 0).to_line()
+        );
+        std::fs::write(&path, old).unwrap();
+        let h = load(&path, 100).unwrap();
+        assert_eq!(h.len(), 2, "read without it");
+        assert_eq!(h.suggest("export"), None);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("abc123"), "and it is gone from the disk");
+        assert!(text.contains("git status") && text.contains("ls -la"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

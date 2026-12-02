@@ -1065,7 +1065,8 @@ function M.gather_context(pane, explicit_screen)
     want_screen = #blocks == 0
   end
   if want_screen then
-    screen = core.tail(core.clean(pane:get_lines_as_text(), true), limits.screen_lines, limits.output_bytes)
+    -- a line of it that looks as if it holds a secret is left out
+    screen = core.scrub(core.tail(core.clean(pane:get_lines_as_text(), true), limits.screen_lines, limits.output_bytes))
   end
 
   local shell

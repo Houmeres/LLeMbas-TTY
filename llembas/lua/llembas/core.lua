@@ -982,6 +982,575 @@ function M.cwd_from(value)
   return nil
 end
 
+----------------------------------------------------------------------------
+-- Does a command line look as if it holds a secret?
+--
+-- The same rules, in the same order, as `llembas_line::secret` (Rust), which
+-- keeps such a line from the AI's autocomplete and from the terminal's own
+-- command history; here they keep it out of a context file. Both are held to
+-- one table of cases, llembas/tests/secrets.txt. A line that looks so is
+-- never sent anywhere: when in doubt, it does.
+
+local function is_alnum(b)
+  return b ~= nil and ((b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122))
+end
+
+local function is_digit(b)
+  return b ~= nil and b >= 48 and b <= 57
+end
+
+local function is_space(b)
+  return b == 32 or b == 9 or b == 10 or b == 13
+end
+
+-- [A-Za-z0-9_-]
+local function is_word(b)
+  return is_alnum(b) or b == 95 or b == 45
+end
+
+-- a byte of a name in the lowered line: [a-z0-9_.-]
+local function is_name(b)
+  return b ~= nil and ((b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 95 or b == 46 or b == 45)
+end
+
+local function is_quote(b)
+  return b == 34 or b == 39
+end
+
+-- { the beginning, the fewest characters after it }. Few where the
+-- beginning itself is unmistakable: a key typed by hand is then known for
+-- one after its first characters, before most of it stands on the line.
+local SECRET_BEGINNINGS = {
+  { 'sk-proj-', 1 },
+  { 'sk-ant-', 1 },
+  { 'sk-', 20 },
+  { 'ghp_', 8 },
+  { 'gho_', 8 },
+  { 'ghu_', 8 },
+  { 'ghs_', 8 },
+  { 'ghr_', 8 },
+  { 'github_pat_', 1 },
+  { 'glpat-', 1 },
+  { 'xoxb-', 4 },
+  { 'xoxa-', 4 },
+  { 'xoxp-', 4 },
+  { 'xoxr-', 4 },
+  { 'xoxs-', 4 },
+}
+
+-- 1. A key by its well-known beginning.
+local function secret_beginning(line)
+  for _, known in ipairs(SECRET_BEGINNINGS) do
+    local from = 1
+    while true do
+      local i, j = line:find(known[1], from, true)
+      if not i then
+        break
+      end
+      if not is_alnum(line:byte(i - 1)) then
+        local n = 0
+        while is_word(line:byte(j + 1 + n)) do
+          n = n + 1
+        end
+        if n >= known[2] then
+          return true
+        end
+      end
+      from = j + 1
+    end
+  end
+  for _, prefix in ipairs { 'AKIA', 'ASIA' } do
+    local from = 1
+    while true do
+      local i, j = line:find(prefix, from, true)
+      if not i then
+        break
+      end
+      if not is_alnum(line:byte(i - 1)) then
+        local n = 0
+        while true do
+          local b = line:byte(j + 1 + n)
+          if b ~= nil and ((b >= 65 and b <= 90) or is_digit(b)) then
+            n = n + 1
+          else
+            break
+          end
+        end
+        if n >= 16 then
+          return true
+        end
+      end
+      from = j + 1
+    end
+  end
+  return line:find('-----BEGIN', 1, true) ~= nil and line:find('PRIVATE KEY', 1, true) ~= nil
+end
+
+-- 2. A header that carries a credential.
+local function secret_header(line, lower)
+  local i, j = lower:find('authorization:', 1, true)
+  if i then
+    local p = j + 1
+    while lower:byte(p) == 32 do
+      p = p + 1
+    end
+    -- past the scheme, when there is one: "Bearer …", "Basic …", "token …"
+    local q = p
+    while is_alnum(lower:byte(q)) do
+      q = q + 1
+    end
+    if q > p and lower:byte(q) == 32 then
+      p = q + 1
+    end
+    local c = lower:byte(p)
+    -- something stands there, and it is not a variable to be filled in
+    if c ~= nil and not is_space(c) and not is_quote(c) and c ~= 36 then
+      return true
+    end
+  end
+  local from = 1
+  while true do
+    i, j = lower:find('bearer ', from, true)
+    if not i then
+      break
+    end
+    if not is_alnum(lower:byte(i - 1)) then
+      local n = 0
+      while true do
+        local b = line:byte(j + 1 + n)
+        -- [A-Za-z0-9._~+/=-]
+        if is_word(b) or b == 46 or b == 126 or b == 43 or b == 47 or b == 61 then
+          n = n + 1
+        else
+          break
+        end
+      end
+      if n >= 8 then
+        return true
+      end
+    end
+    from = j + 1
+  end
+  from = 1
+  while true do
+    i, j = lower:find('basic ', from, true)
+    if not i then
+      break
+    end
+    if not is_alnum(lower:byte(i - 1)) then
+      local n, marked = 0, false
+      while true do
+        local b = line:byte(j + 1 + n)
+        -- [A-Za-z0-9+/=]
+        if is_alnum(b) or b == 43 or b == 47 or b == 61 then
+          n = n + 1
+          marked = marked or is_digit(b) or b == 61
+        else
+          break
+        end
+      end
+      if n >= 12 and marked then
+        return true
+      end
+    end
+    from = j + 1
+  end
+  return false
+end
+
+-- 3. A URL with a name and a password in it: scheme://user:pass@host. And
+-- one still being typed, where the `@` has not come yet: scheme://user:pa -
+-- told from host:port by what follows the colon not being a number (an
+-- image reference, docker://name:tag, is the one thing let through).
+local function secret_url(line, lower)
+  local from = 1
+  while true do
+    local i, j = line:find('://', from, true)
+    if not i then
+      return false
+    end
+    local e = j + 1
+    while true do
+      local b = line:byte(e)
+      -- to the end of the authority: / ? # white space or a quote
+      if b == nil or is_space(b) or b == 47 or b == 63 or b == 35 or is_quote(b) then
+        break
+      end
+      e = e + 1
+    end
+    local authority = line:sub(j + 1, e - 1)
+    local at
+    for k = #authority, 1, -1 do
+      if authority:byte(k) == 64 then
+        at = k
+        break
+      end
+    end
+    local colon = authority:find(':', 1, true)
+    if at then
+      if colon and colon > 1 and colon + 1 <= at - 1 and authority:byte(colon + 1) ~= 36 then
+        return true
+      end
+    elseif colon and colon > 1 and colon < #authority and authority:byte(1) ~= 91 then
+      local s = i
+      while s > 1 and is_name(lower:byte(s - 1)) do
+        s = s - 1
+      end
+      local scheme = lower:sub(s, i - 1)
+      local rest = authority:sub(colon + 1)
+      if scheme ~= 'docker' and scheme ~= 'oci' and rest:byte(1) ~= 36 and rest:find('%D') then
+        return true
+      end
+    end
+    from = j + 1
+  end
+end
+
+local STRONG_NAMES = { 'password', 'passwd', 'passphrase', 'secret', 'token', 'credential' }
+
+local function has_part(name, part)
+  for piece in name:gmatch('[^%-_%.]+') do
+    if piece == part then
+      return true
+    end
+  end
+  return false
+end
+
+-- Is this name (lowered) one a secret is kept under? 'strong': it says so
+-- outright. 'weak': it may (a key, an auth, a pwd), and then a value that
+-- is plainly a path is let through. nil: no.
+--   sep: 61 for name=value, 58 for name: value
+local function secret_name(run, sep)
+  local option = run:byte(1) == 45
+  local name = run:gsub('^[%-%.]+', '')
+  if name == '' or name == 'pwd' or name == 'oldpwd' then
+    return nil
+  end
+  if option and name:sub(1, 3) == 'no-' then
+    return nil
+  end
+  for _, word in ipairs(STRONG_NAMES) do
+    if name:find(word, 1, true) then
+      return 'strong'
+    end
+  end
+  local weak
+  if sep == 58 then
+    weak = (name:find('key', 1, true) ~= nil and name:find('api', 1, true) ~= nil) or has_part(name, 'auth')
+  elseif option then
+    weak = has_part(name, 'key')
+      or has_part(name, 'apikey')
+      or has_part(name, 'auth')
+      or has_part(name, 'pwd')
+      or has_part(name, 'pass')
+  else
+    weak = name:find('key', 1, true) ~= nil or name:find('auth', 1, true) ~= nil or name:find('pwd', 1, true) ~= nil
+  end
+  return weak and 'weak' or nil
+end
+
+-- Does a value stand at position v of the line that could be the secret
+-- itself? Not nothing, not a reference to a variable ($NAME, outside single
+-- quotes), and for a 'weak' name not a path.
+local function secret_value(line, v, kind)
+  local quote = line:byte(v)
+  if is_quote(quote) then
+    v = v + 1
+  else
+    quote = nil
+  end
+  local c = line:byte(v)
+  if c == nil or is_space(c) or is_quote(c) then
+    return false
+  end
+  if c == 36 and quote ~= 39 then
+    return false
+  end
+  if kind == 'weak' then
+    local d = line:byte(v + 1)
+    if c == 47 or c == 126 or (c == 46 and (d == 47 or d == 46)) then
+      return false
+    end
+    -- a number is a column or a count, not a key
+    local e = v
+    while is_digit(line:byte(e)) or line:byte(e) == 44 or line:byte(e) == 46 do
+      e = e + 1
+    end
+    local after = line:byte(e)
+    if e > v and (after == nil or is_space(after) or is_quote(after)) then
+      return false
+    end
+  end
+  return true
+end
+
+-- 4. name=value and name: value, wherever they stand: an assignment, an
+-- export, an option with `=`, a header, a field of JSON, a part of a query.
+local function secret_assignment(line, lower)
+  local n = #lower
+  local i = 1
+  while i <= n do
+    if is_name(lower:byte(i)) then
+      local j = i
+      while is_name(lower:byte(j + 1)) do
+        j = j + 1
+      end
+      local p = j + 1
+      local quoted = is_quote(lower:byte(p))
+      if quoted then
+        p = p + 1
+      end
+      local sep = lower:byte(p)
+      if sep == 61 or sep == 58 then
+        local run = lower:sub(i, j)
+        local kind = secret_name(run, sep)
+        if kind then
+          local v = p + 1
+          local ok = true
+          if sep == 58 then
+            local spaced = lower:byte(v) == 32
+            if spaced then
+              v = v + 1
+            end
+            -- name:value with nothing between is a header only when it
+            -- looks like one; host:port and image:tag are far more common
+            ok = (spaced or quoted or run:sub(1, 2) == 'x-') and lower:byte(v) ~= 47
+          end
+          if ok and secret_value(line, v, kind) then
+            return true
+          end
+        end
+      end
+      i = j + 1
+    else
+      i = i + 1
+    end
+  end
+  return false
+end
+
+local function unquoted(token)
+  local q = token:byte(1)
+  if is_quote(q) then
+    token = token:sub(2)
+    if token:byte(#token) == q then
+      token = token:sub(1, #token - 1)
+    end
+  end
+  return token
+end
+
+-- user:pass, as curl's -u takes it
+local function is_user_pass(value)
+  local v = unquoted(value)
+  local colon = v:find(':', 1, true)
+  if not colon or colon == 1 or colon == #v or v:byte(colon + 1) == 36 then
+    return false
+  end
+  return not (v:sub(1, colon - 1):match('^%d+$') and v:sub(colon + 1):match('^%d+$'))
+end
+
+local STRONG_PARTS = {
+  password = true,
+  passwd = true,
+  passphrase = true,
+  pass = true,
+  token = true,
+  secret = true,
+  apikey = true,
+  credential = true,
+  credentials = true,
+}
+
+-- { the programs, the option, value attached (-pVALUE), value apart (-p VALUE) }
+local SECRET_CLIENTS = {
+  { { 'mysql', 'mariadb', 'mysqldump', 'mariadb-dump', 'mysqladmin', 'mariadb-admin', 'mysqlimport', 'mysqlcheck', 'mysqlsh', 'mycli' }, '-p', true, false },
+  { { 'sshpass' }, '-p', true, true },
+  { { '7z', '7za', '7zr', '7zz', 'rar', 'unrar' }, '-p', true, false },
+  { { 'zip', 'unzip' }, '-P', true, true },
+  { { 'redis-cli', 'valkey-cli', 'redis-benchmark' }, '-a', false, true },
+  { { 'ldapsearch', 'ldapmodify', 'ldapadd', 'ldapdelete', 'ldapwhoami', 'ldappasswd' }, '-w', true, true },
+  { { 'mongo', 'mongosh', 'mongodump', 'mongorestore', 'mongoexport', 'mongoimport' }, '-p', true, true },
+  { { 'mosquitto_pub', 'mosquitto_sub' }, '-P', false, true },
+  { { 'login' }, '-p', true, true },
+}
+
+local USER_PASS_CLIENTS = { 'curl', 'wget', 'http', 'https', 'xh', 'aria2c', 'ab', 'svn' }
+local USER_PASS_OPTIONS = { ['-u'] = true, ['--user'] = true, ['--proxy-user'] = true, ['-U'] = true, ['-A'] = true, ['-a'] = true }
+
+-- 5 and 6. Options whose value is a word of its own, a program's own way of
+-- taking a password, and lines that feed one to a program.
+local function secret_words(line, lower)
+  local tokens, lowered, words = {}, {}, {}
+  for token in line:gmatch('%S+') do
+    tokens[#tokens + 1] = token
+  end
+  for token in lower:gmatch('%S+') do
+    lowered[#lowered + 1] = token
+    local base = unquoted(token):match('([^/]+)$')
+    if base then
+      words[base] = true
+    end
+  end
+  for i, token in ipairs(lowered) do
+    if token == '--password-stdin' then
+      return true
+    end
+    if token:sub(1, 2) == '--' and not token:find('=', 1, true) and token:sub(3, 5) ~= 'no-' then
+      local name = token:sub(3)
+      local kind
+      local parts = 0
+      local key = false
+      for piece in name:gmatch('[^%-_]+') do
+        parts = parts + 1
+        if STRONG_PARTS[piece] then
+          kind = 'strong'
+        elseif piece == 'auth' or piece == 'pwd' then
+          kind = kind or 'weak'
+        elseif piece == 'key' then
+          key = true
+        end
+      end
+      if key and parts >= 2 then
+        kind = kind or 'weak'
+      end
+      local value = tokens[i + 1]
+      if kind and value and value:byte(1) ~= 45 and secret_value(value, 1, kind) then
+        return true
+      end
+    end
+    if unquoted(tokens[i]):sub(1, 5) == 'pass:' and #unquoted(tokens[i]) > 5 then
+      return true -- openssl's -passin pass:…
+    end
+  end
+  for _, client in ipairs(SECRET_CLIENTS) do
+    local there = false
+    for _, name in ipairs(client[1]) do
+      there = there or words[name] == true
+    end
+    if there then
+      local flag = client[2]
+      for i, token in ipairs(tokens) do
+        if token == flag then
+          local value = tokens[i + 1]
+          if client[4] and value and value:byte(1) ~= 45 and secret_value(value, 1, 'strong') then
+            return true
+          end
+        elseif client[3] and token:sub(1, #flag) == flag and token:sub(1, 2) ~= '--' then
+          return true
+        end
+      end
+    end
+  end
+  local asks = false
+  for _, name in ipairs(USER_PASS_CLIENTS) do
+    asks = asks or words[name] == true
+  end
+  if asks then
+    for i, token in ipairs(tokens) do
+      if USER_PASS_OPTIONS[token] then
+        if tokens[i + 1] and is_user_pass(tokens[i + 1]) then
+          return true
+        end
+      elseif token:sub(1, 7) == '--user=' then
+        if is_user_pass(token:sub(8)) then
+          return true
+        end
+      elseif token:sub(1, 13) == '--proxy-user=' then
+        if is_user_pass(token:sub(14)) then
+          return true
+        end
+      elseif token:sub(1, 2) == '-u' and #token > 2 and is_user_pass(token:sub(3)) then
+        return true
+      end
+    end
+  end
+  if words['chpasswd'] then
+    return true
+  end
+  local dash_s, stdin, flag_b = false, false, false
+  for _, token in ipairs(tokens) do
+    dash_s = dash_s or token == '-S'
+    stdin = stdin or token == '--stdin'
+    flag_b = flag_b or token:match('^%-%a*b%a*$') ~= nil
+  end
+  return (words['sudo'] == true and dash_s) or (words['passwd'] == true and stdin) or (words['htpasswd'] == true and flag_b)
+end
+
+-- 7. A long word that looks random: 32 or more of [A-Za-z0-9+/=_-] with a
+-- small letter, a capital and two digits in it, and not a path (at most two
+-- slashes). A commit's hash and a UUID are not: they have no capitals.
+local function secret_random(line)
+  local n = #line
+  local i = 1
+  while i <= n do
+    local b = line:byte(i)
+    if is_word(b) or b == 43 or b == 47 or b == 61 then
+      local j = i
+      local small, capital, digits, slashes = false, false, 0, 0
+      while true do
+        b = line:byte(j)
+        if b == nil or not (is_word(b) or b == 43 or b == 47 or b == 61) then
+          break
+        end
+        if b >= 97 and b <= 122 then
+          small = true
+        elseif b >= 65 and b <= 90 then
+          capital = true
+        elseif is_digit(b) then
+          digits = digits + 1
+        elseif b == 47 then
+          slashes = slashes + 1
+        end
+        j = j + 1
+      end
+      if j - i >= 32 and small and capital and digits >= 2 and slashes <= 2 then
+        return true
+      end
+      i = j
+    else
+      i = i + 1
+    end
+  end
+  return false
+end
+
+-- What stands in a context file in place of a command that looked as if it
+-- held a secret (its output goes with it), and of a line of output or of
+-- the screen that did.
+M.SECRET_COMMAND = '[a command that looked as if it held a secret was left out, with its output]'
+M.SECRET_LINE = '[a line that looked as if it held a secret was left out]'
+
+-- Text for a context file, a line at a time: a line that looks as if it
+-- holds a secret is replaced by M.SECRET_LINE.
+function M.scrub(text)
+  if type(text) ~= 'string' or text == '' then
+    return text
+  end
+  local out = {}
+  local n = 0
+  local ended = text:sub(-1) == '\n'
+  for line in (ended and text or (text .. '\n')):gmatch('([^\n]*)\n') do
+    n = n + 1
+    out[n] = M.looks_secret(line) and M.SECRET_LINE or line
+  end
+  return table.concat(out, '\n') .. (ended and '\n' or '')
+end
+
+function M.looks_secret(line)
+  if type(line) ~= 'string' or line == '' then
+    return false
+  end
+  local lower = line:lower()
+  return secret_beginning(line)
+    or secret_header(line, lower)
+    or secret_url(line, lower)
+    or secret_assignment(line, lower)
+    or secret_words(line, lower)
+    or secret_random(line)
+end
+
 local function zone_before(a, b)
   if a.start_y ~= b.start_y then
     return a.start_y < b.start_y
@@ -1046,15 +1615,25 @@ function M.blocks_from_zones(zones, text_of, limits)
     local g = run[i]
     local command = M.clean(text_of(g.input) or '', true)
     command = command:gsub('%s+$', '')
-    command = M.tail(command, 50, 4096)
-    local out = {}
-    for _, z in ipairs(g.outputs) do
-      out[#out + 1] = text_of(z) or ''
+    local secret = M.looks_secret((command:gsub('\n', ' ')))
+    for line in (command .. '\n'):gmatch('([^\n]*)\n') do
+      secret = secret or M.looks_secret(line)
     end
-    local output = M.clean(table.concat(out, '\n'), true)
-    output = output:gsub('%s+$', '')
-    output = M.tail(output, limits.output_lines, limits.output_bytes)
-    blocks[#blocks + 1] = { command = command, exit = M.null, output = output }
+    if secret then
+      -- neither the command nor what it printed: the zones' text of its
+      -- output is not even fetched
+      blocks[#blocks + 1] = { command = M.SECRET_COMMAND, exit = M.null, output = '' }
+    else
+      command = M.tail(command, 50, 4096)
+      local out = {}
+      for _, z in ipairs(g.outputs) do
+        out[#out + 1] = text_of(z) or ''
+      end
+      local output = M.clean(table.concat(out, '\n'), true)
+      output = output:gsub('%s+$', '')
+      output = M.scrub(M.tail(output, limits.output_lines, limits.output_bytes))
+      blocks[#blocks + 1] = { command = command, exit = M.null, output = output }
+    end
   end
   return blocks
 end

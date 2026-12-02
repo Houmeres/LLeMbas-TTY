@@ -196,11 +196,59 @@ input line — never what.
 **AI autocomplete**, when you turned it on: the line you are typing is sent to
 `lembas complete` after a pause, when your own history has no suggestion for it — never an
 empty line, a line of fewer than three characters, a line that starts with a space, a
-private pane, or a shell on another machine. What comes back is shown as text; nothing runs
+private pane, a shell on another machine, **or a line that looks as if it holds a secret**
+(*Secrets on a command line*, below). What comes back is shown as text; nothing runs
 until you take it and press Enter. The engine is given eight seconds for an answer
 (`autocomplete_timeout_ms`), and twenty for the first one after you switch autocomplete on or
 change its model: a model on your own machine may have to be loaded. The last few attempts — the start of the line, how long it took, what came back — are
 kept in memory for *LLeMbas: autocomplete status* and go when the terminal closes.
+
+### Secrets on a command line
+
+A command line can hold a password, a token or a key. The terminal looks for that itself,
+before anything of a line goes anywhere, and independently of what the LLeMbas CLI checks:
+
+- **AI autocomplete does not ask about such a line.** *LLeMbas: autocomplete status* then
+  says "not asked: the line looks like it holds a secret" — and never the line.
+- **It is not kept in the terminal's command history**, so it is never suggested back and
+  never part of anything sent later. A history file written by an earlier version is
+  cleaned of such lines the next time it is read.
+- **In what is passed on with a question**, a command that looks so is replaced by
+  "[a command that looked as if it held a secret was left out, with its output]" — its output
+  is not read at all — and a line of another command's output, or of the screen, that looks
+  so is replaced by "[a line that looked as if it held a secret was left out]".
+
+What is taken for a secret, erring on the side of not sending:
+
+- `NAME=value` and `name: value` where the name contains *password*, *passwd*, *passphrase*,
+  *secret*, *token* or *credential* — or *key*, *auth* or *pwd*, unless the value is plainly a
+  path or a number: assignments and exports, options with `=`, headers, fields of JSON,
+  parts of a query string;
+- options whose value follows as a word: `--password x`, `--token x`, `--api-key x`,
+  `--secret x` and their like;
+- a program's own way of taking a password: `mysql -pX` (and the other MySQL and MariaDB
+  clients), `sshpass -p X`, `… login -p X`, `redis-cli -a X`, `unzip -P X`, `7z -pX`,
+  `ldapsearch -w X`, `mongosh -p X`, `openssl … pass:X`, `htpasswd -b`;
+- `user:password` given to `curl -u` (and `wget`, `http`, `xh`, `aria2c`, `ab`, `svn`), and
+  in a URL: `scheme://user:password@host`;
+- `Authorization:` headers, `Bearer …`, `Basic …`;
+- a line that feeds a password to a program: `… | sudo -S`, `chpasswd`, `passwd --stdin`,
+  `--password-stdin`;
+- keys by their well-known beginning: `sk-…`, `ghp_…`, `github_pat_…`, `glpat-…`,
+  `xoxb-…`, `AKIA…`, `-----BEGIN … PRIVATE KEY`;
+- a word of 32 or more letters and digits that looks random (small letters, capitals and
+  at least two digits; a commit's hash, a UUID and a path are not taken for one).
+
+Not taken for one: a value that only refers to a variable (`TOKEN=$OTHER`, `"$TOKEN"`,
+`$(command)`), and a name without a value (`export TOKEN`, `--password` alone, which asks).
+
+What this cannot know, so do not rely on it for those: a password given as a plain argument
+to a program the list above does not name (`mytool alice hunter2`); a key that has only its
+shape to tell it by, while less of it stands on the line than the rule needs (a 40-character
+key typed by hand, one character at a time, is asked about until enough of it is there —
+pasted, it is there at once); and anything a program prints that does not look like one of
+the forms above. A pane marked private (`Ctrl+Shift+H`) passes nothing on at all, and a line
+that starts with a space is neither sent nor remembered.
 
 ## Settings
 
