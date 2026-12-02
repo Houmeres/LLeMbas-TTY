@@ -101,11 +101,19 @@ end
 -- The terminal's own part (`wezterm.llembas`), recording what it is asked.
 function F.native()
   local n = { calls = {} }
-  for _, name in ipairs { 'ask_line', 'configure', 'notice', 'set_private', 'command_ended', 'clear_history' } do
+  for _, name in ipairs { 'ask_line', 'configure', 'notice', 'hint', 'set_private', 'command_ended', 'clear_history' } do
     n[name] = function(...)
       n.calls[#n.calls + 1] = { name, ... }
       return true
     end
+  end
+  -- the terminal's side of the autocomplete in words, and its data directory
+  -- (a test sets n.status_text and n.dir)
+  function n.complete_status()
+    return n.status_text or 'engine: none'
+  end
+  function n.data_dir()
+    return n.dir or ''
   end
   function n.last(name)
     for i = #n.calls, 1, -1 do

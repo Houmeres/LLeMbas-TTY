@@ -22,7 +22,11 @@ M.CONTRACT = 2
 M.CAP = {
   display = 'terminal_surface', -- `lembas terminal`, the display
   models = 'terminal_models', -- `lembas terminal models`
+  settings = 'terminal_settings', -- `lembas terminal settings`: what the person chose, remembered
+  placed = 'terminal_placed', -- manual mode: a command placed at the prompt, not entered
 }
+-- The contract a part came with, where that is later than M.CONTRACT.
+M.CAP_CONTRACT = { settings = 3, placed = 3 }
 
 M.LIMITS = {
   max_blocks = 20, -- the most command blocks a context may carry
@@ -138,6 +142,9 @@ function M.defaults()
     -- terminal like every suggestion. 'shell': by the shell integration instead (zsh draws
     -- it itself, bash completes on Ctrl+X Ctrl+A), as before the terminal drew its own.
     autocomplete = false,
+    -- How long LLeMbas is given for the rest of a line, in milliseconds (500 to 30000). A
+    -- model on your own machine may have to be loaded for its first answer.
+    autocomplete_timeout_ms = 10000,
     -- The terminal's own history of commands it saw run, for the suggestions.
     history = {
       enabled = true,
@@ -492,6 +499,7 @@ function M.options(user)
     o.mode = d.mode
   end
   o.history.max = math.floor(clamp(o.history.max, 0, 100000, d.history.max))
+  o.autocomplete_timeout_ms = math.floor(clamp(o.autocomplete_timeout_ms, 500, 30000, d.autocomplete_timeout_ms))
   for name, default in pairs(M.COLORS) do
     if not M.is_color(o.colors[name]) then
       warnings[#warnings + 1] = 'colors.' .. name .. ": expected a palette number 0-255, '#rrggbb' or false"
@@ -575,6 +583,10 @@ function M.session_from_vars(vars)
   return s
 end
 
+-- THE word the display's `lembas_ask` starts with while a command it placed at
+-- the person's prompt waits for them, in one place.
+M.PLACED_KIND = 'placed'
+
 -- What the display asks of the person now, from its `lembas_ask` variable:
 -- "<kind> <keys> <text>", as in "approval yn terminal_run: make test".
 -- nil when nothing is asked (or the value is not that).
@@ -583,6 +595,12 @@ function M.parse_ask(value)
     return nil
   end
   local line = M.one_line(value, 200)
+  -- A command placed at the person's prompt, which waits for them to run it,
+  -- change it or dismiss it: "placed <the command>". It takes no key of ours.
+  local placed = line == M.PLACED_KIND and '' or line:match('^' .. M.PLACED_KIND .. ' (.*)$')
+  if placed then
+    return { kind = 'placed', keys = '', text = placed }
+  end
   local kind, keys, text = line:match('^(%a+) (%S+) ?(.*)$')
   if kind ~= 'approval' and kind ~= 'question' then
     return nil
@@ -1086,7 +1104,8 @@ end
 
 -- Does that CLI have this part (a key of M.CAP)?
 function M.cli_has(info, part)
-  return type(info) == 'table' and info.contract >= M.CONTRACT and info.has[M.CAP[part]] == true
+  local contract = M.CAP_CONTRACT[part] or M.CONTRACT
+  return type(info) == 'table' and info.contract >= contract and info.has[M.CAP[part]] == true
 end
 
 function M.version_json_args(cli)
@@ -1222,6 +1241,203 @@ function M.terminal_models(decoded)
     end
   end
   return out
+end
+
+----------------------------------------------------------------------------
+-- What the person chose, remembered: the engine's store of the terminal's
+-- settings (`lembas terminal settings`), for this machine and for a working
+-- directory. Everything the terminal assumes of it is in this part.
+
+-- The settings, in the order they are shown. kind: 'switch' (on or off),
+-- 'mode', 'model', 'width' (the display's part of the pane).
+M.SETTINGS = {
+  { key = 'ai', kind = 'switch', name = 'AI' },
+  { key = 'autocomplete', kind = 'switch', name = 'AI autocomplete' },
+  { key = 'suggestions', kind = 'switch', name = 'suggestions' },
+  { key = 'highlight', kind = 'switch', name = 'syntax highlighting' },
+  { key = 'mode', kind = 'mode', name = 'mode' },
+  { key = 'main_model', kind = 'model', name = 'chat model' },
+  { key = 'autocomplete_model', kind = 'model', name = 'autocomplete model' },
+  { key = 'display_width', kind = 'width', name = 'display width' },
+}
+
+M.SETTING = {}
+for _, s in ipairs(M.SETTINGS) do
+  M.SETTING[s.key] = s
+end
+
+M.WIDTH_MIN, M.WIDTH_MAX = 0.15, 0.8
+
+-- A value of a setting as the layer keeps it, from what the store said or
+-- what the person picked; nil when it is not a value of that setting.
+function M.setting_value(key, v)
+  local s = M.SETTING[key]
+  if not s then
+    return nil
+  end
+  if s.kind == 'switch' then
+    if v == true or v == 'true' or v == 'on' then
+      return true
+    elseif v == false or v == 'false' or v == 'off' then
+      return false
+    end
+    return nil
+  elseif s.kind == 'mode' then
+    return M.MODES[v] and v or nil
+  elseif s.kind == 'model' then
+    return M.is_model_ref(v) and v or nil
+  elseif s.kind == 'width' then
+    local n = tonumber(v)
+    if not n or n ~= n or n <= 0 then
+      return nil
+    end
+    -- a part of the pane, or the same in percent
+    if n > 1 then
+      n = n / 100
+    end
+    if n < M.WIDTH_MIN or n > M.WIDTH_MAX then
+      return nil
+    end
+    return n
+  end
+  return nil
+end
+
+-- A value as it is written on the engine's command line; nil when it is none.
+function M.setting_text(key, v)
+  v = M.setting_value(key, v)
+  if v == nil then
+    return nil
+  end
+  if type(v) == 'boolean' then
+    return v and 'true' or 'false'
+  elseif type(v) == 'number' then
+    return string.format('%.2f', v)
+  end
+  return v
+end
+
+-- A value as the person reads it.
+function M.setting_shown(key, v)
+  local s = M.SETTING[key]
+  if v == nil or not s then
+    return s and s.kind == 'model' and "the engine's own choice" or 'not set'
+  end
+  if type(v) == 'boolean' then
+    return v and 'on' or 'off'
+  elseif type(v) == 'number' then
+    return string.format('%d%%', math.floor(v * 100 + 0.5))
+  end
+  return M.one_line(tostring(v), 64)
+end
+
+-- THE commands of the store, in one place.
+function M.settings_args(cli, cwd)
+  return { cli, 'terminal', 'settings', '--cwd', cwd, '--json' }
+end
+
+-- level: 'here' (the directory `cwd`) or 'everywhere' (this machine).
+-- value nil: the key is removed at that level. nil when there is nothing to run.
+function M.settings_set_args(cli, level, cwd, key, value)
+  if not M.SETTING[key] then
+    return nil
+  end
+  local text = 'default'
+  if value ~= nil then
+    text = M.setting_text(key, value)
+    if not text then
+      return nil
+    end
+  end
+  local args = { cli, 'terminal', 'settings', 'set' }
+  if level == 'here' then
+    if type(cwd) ~= 'string' or cwd:sub(1, 1) ~= '/' then
+      return nil
+    end
+    args[#args + 1] = '--cwd'
+    args[#args + 1] = cwd
+  else
+    args[#args + 1] = '--global'
+  end
+  args[#args + 1] = key .. '=' .. text
+  return args
+end
+
+function M.settings_forget_args(cli, cwd)
+  return { cli, 'terminal', 'settings', 'forget', '--cwd', cwd }
+end
+
+-- What `lembas terminal settings --cwd <dir> --json` printed, decoded, as the
+-- flat table the layer keeps for a directory:
+--   directory = <the path of the directory's own entry>, or '' when it has none
+--   v_<key>   = the value that applies (absent: none)
+--   f_<key>   = where it comes from: 'default', 'global' or 'directory'
+--   p_<key>   = for 'directory', the path of the entry it comes from
+-- nil when it is not that. Only values of the right kind are kept; a value
+-- that is not one counts as "default", so a store this layer does not
+-- understand changes nothing.
+function M.settings_entry(decoded)
+  if type(decoded) ~= 'table' or type(decoded.effective) ~= 'table' then
+    return nil
+  end
+  local from = type(decoded.from) == 'table' and decoded.from or {}
+  local e = { directory = '' }
+  if type(decoded.directory) == 'table' and type(decoded.directory.path) == 'string' then
+    e.directory = M.one_line(decoded.directory.path, 1024)
+  end
+  for _, s in ipairs(M.SETTINGS) do
+    local v = M.setting_value(s.key, decoded.effective[s.key])
+    local f = from[s.key]
+    if v == nil or type(f) ~= 'string' or f == '' or f == 'default' then
+      e['f_' .. s.key] = 'default'
+      if v ~= nil then
+        e['v_' .. s.key] = v
+      end
+    elseif f == 'global' then
+      e['f_' .. s.key] = 'global'
+      e['v_' .. s.key] = v
+    else
+      e['f_' .. s.key] = 'directory'
+      e['p_' .. s.key] = M.one_line(f, 1024)
+      e['v_' .. s.key] = v
+    end
+  end
+  return e
+end
+
+-- Where a value comes from, as the person reads it.
+--   from: 'directory' | 'global' | 'default' | 'session' | 'config'
+function M.setting_source(from, path)
+  if from == 'directory' then
+    return 'here (' .. M.one_line(path or '', 60) .. ')'
+  elseif from == 'global' then
+    return 'everywhere'
+  elseif from == 'session' then
+    return 'until the terminal closes'
+  elseif from == 'config' then
+    return 'the configuration'
+  end
+  return 'default'
+end
+
+-- One line of the settings list: "mode: auto  ·  here (/home/me/project)".
+function M.setting_line(key, value, from, path)
+  local s = M.SETTING[key]
+  return string.format('%s: %s  ·  %s', s and s.name or key, M.setting_shown(key, value), M.setting_source(from, path))
+end
+
+-- Is `host`, as a pane's shell named the machine of its directory, the
+-- machine called `mine`? An empty host and localhost are; otherwise by name,
+-- whole or by the first label, without case. Unknown `mine`: taken as yes.
+function M.same_host(host, mine)
+  if type(host) ~= 'string' or host == '' or host:lower() == 'localhost' then
+    return true
+  end
+  if type(mine) ~= 'string' or mine == '' then
+    return true
+  end
+  local a, b = host:lower(), mine:lower()
+  return a == b or a:match('^[^%.]*') == b:match('^[^%.]*')
 end
 
 -- What stands before the question on the ask line, so that the person sees
@@ -1474,6 +1690,20 @@ M.messages = {
   private_on = 'This pane is now private: nothing of it is passed to LLeMbas, and its commands are not remembered.',
   private_off = 'This pane is no longer private.',
   switched = '%s %s',
+  -- where a choice was kept: appended to what was said
+  kept_here = '  ·  here',
+  kept_everywhere = '  ·  everywhere',
+  kept_session = '  ·  until the terminal closes',
+  remember_needs_cli = '  (remembering it needs a newer LLeMbas CLI:  lembas update)',
+  remember_failed = '  (it could not be kept: the LLeMbas CLI refused; it holds until the terminal closes)',
+  placed = 'Enter runs  ·  edit freely  ·  Ctrl+C dismisses',
+  placed_first = 'A command from LLeMbas waits at your prompt: Enter runs it, Ctrl+C dismisses it.',
+  forgot = "This directory's own settings are forgotten.",
+  nothing_to_forget = 'This directory has no settings of its own.',
+  width_set = 'display width: %s (from the next time the display opens)',
+  settings_session = 'These hold until the terminal closes: remembering them needs a newer LLeMbas CLI (lembas update).',
+  settings_about = 'What applies in this pane, and where each comes from. A choice made "here" is kept for this directory, '
+    .. 'one made "everywhere" for this machine; the directory\'s own wins.',
   history_cleared = 'The command history of this terminal is cleared.',
   needs_terminal = 'This is drawn by the terminal itself, and this build has no such part.',
 }

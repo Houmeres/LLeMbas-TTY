@@ -63,7 +63,35 @@ local EV = {
   ide = 'llembas-ide',
   setup = 'llembas-setup',
   dismiss = 'llembas-dismiss',
+  width = 'llembas-width',
+  width_pick = 'llembas-width-pick',
+  settings = 'llembas-settings',
+  settings_pick = 'llembas-settings-pick',
+  ac_status = 'llembas-autocomplete-status',
 }
+-- What the person can set, and with it say where it holds: each has its
+-- event (kept where the directory already has settings of its own, else for
+-- the machine) and two more, '-here' and '-everywhere'.
+local LEVELS = { here = 'here', everywhere = 'everywhere' }
+local LEVELLED = {
+  'ai',
+  'suggestions',
+  'highlight',
+  'autocomplete',
+  'model',
+  'model_pick',
+  'ac_model',
+  'ac_model_pick',
+  'mode',
+  'mode_pick',
+  'width',
+  'width_pick',
+}
+for _, name in ipairs(LEVELLED) do
+  for level in pairs(LEVELS) do
+    EV[name .. '_' .. level] = EV[name] .. '-' .. level
+  end
+end
 M.events = EV
 
 ----------------------------------------------------------------------------
@@ -86,15 +114,60 @@ function M.is_private(pane_id)
   return global('private')[pane_key(pane_id)] == true
 end
 
--- A switch: what the person last set it to, else what the options say.
-local SWITCHES = { ai = true, suggestions = true, highlight = true, autocomplete = true }
+-- What a setting is when the person never chose: the options (the person's
+-- configuration file, else the layer's defaults).
+local function option_default(key)
+  if key == 'mode' then
+    return opts.mode
+  elseif key == 'display_width' then
+    return opts.display.width
+  elseif key == 'main_model' or key == 'autocomplete_model' then
+    return nil
+  end
+  return opts[key] == true
+end
+
+-- The settings of the directory that applies now, as the engine's store gave
+-- them (core.settings_entry); nil until they were read, and with a CLI that
+-- has no store.
+local function settings_entry()
+  local cwd = global('settings_now').cwd
+  if type(cwd) ~= 'string' or cwd == '' then
+    return nil
+  end
+  local e = global('settings_cache')[cwd]
+  if e and not e.failed then
+    return e
+  end
+  return nil
+end
+
+-- A setting as it applies now, and where it comes from:
+--   what the person chose in the terminal and the store kept, for this
+--   directory ('directory') or for the machine ('global');
+--   else what they chose in this run of the terminal ('session': a CLI
+--   without a store, or one that refused);
+--   else the options ('config').
+function M.value(key)
+  local e = settings_entry()
+  if e then
+    local from = e['f_' .. key]
+    if from == 'global' or from == 'directory' then
+      local v = e['v_' .. key]
+      if v ~= nil then
+        return v, from, e['p_' .. key]
+      end
+    end
+  end
+  local chosen = global('choice')['k_' .. key]
+  if chosen ~= nil then
+    return chosen, 'session'
+  end
+  return option_default(key), 'config'
+end
 
 function M.is_on(name)
-  local set = global('switch')[name]
-  if set ~= nil then
-    return set == true
-  end
-  return opts[name] == true
+  return M.value(name) == true
 end
 
 -- The part of the terminal itself that draws on a pane (the ask line, the
@@ -167,6 +240,9 @@ local function push_native()
     -- the AI's suggestion only with AI on: nothing leaves the machine with it off
     ai_complete = ai and M.is_on 'autocomplete',
     cli = M.find_cli() or '',
+    -- the autocomplete model chosen in the terminal; '' leaves it to the engine
+    ac_model = M.value 'autocomplete_model' or '',
+    ac_timeout_ms = opts.autocomplete_timeout_ms,
     history = opts.history.enabled,
     history_max = opts.history.max,
     colors = opts.colors,
@@ -378,6 +454,209 @@ local function is_local(pane)
   return not ok or name == 'local'
 end
 
+-- The pane's directory when it is a directory of this machine: a shell
+-- reached over SSH inside a local pane reports its own, which says nothing here.
+local function local_cwd(pane)
+  if not is_local(pane) then
+    return nil
+  end
+  local ok, value = pcall(function()
+    return pane:get_current_working_dir()
+  end)
+  if not ok or value == nil then
+    return nil
+  end
+  local host
+  if type(value) == 'string' then
+    host = value:match('^file://([^/]*)/')
+  else
+    pcall(function()
+      host = value.host
+    end)
+  end
+  local mine
+  pcall(function()
+    mine = wezterm.hostname()
+  end)
+  if not core.same_host(host, mine) then
+    return nil
+  end
+  local cwd = core.cwd_from(value)
+  if type(cwd) == 'string' and cwd:sub(1, 1) == '/' then
+    return cwd
+  end
+  return nil
+end
+
+----------------------------------------------------------------------------
+-- What the person chose, remembered (the engine's store: core, *What the
+-- person chose*). Nothing here runs at start-up: see settings_awake.
+
+-- How long what the store said of a directory is taken as it is.
+local SETTINGS_SECONDS = 60
+
+local function has_store(cli)
+  local info = cli_info(cli)
+  return info and core.cli_has(info, 'settings') or false
+end
+
+-- The file that says the person has chosen something through the terminal
+-- before: in the terminal's own data directory. It is empty.
+local function marker_path()
+  local n = native()
+  if n and n.data_dir then
+    local ok, dir = pcall(n.data_dir)
+    if ok and type(dir) == 'string' and dir ~= '' then
+      return dir .. '/settings-chosen'
+    end
+  end
+  return nil
+end
+
+-- May the store be read? Reading it starts the engine, so: not before the
+-- first key or palette entry of LLeMbas in this run of the terminal - unless
+-- the person chose something through the terminal before (the marker), which
+-- is then to hold from the first prompt on. A terminal in which nobody ever
+-- chose anything starts no process of ours.
+local function settings_awake()
+  local now = global('settings_now')
+  if now.awake then
+    return true
+  end
+  if not now.looked then
+    now.looked = true
+    local marker = marker_path()
+    if marker and file_exists(marker) then
+      now.awake = true
+      return true
+    end
+  end
+  return false
+end
+
+local function mark_chosen()
+  local marker = marker_path()
+  if marker and not file_exists(marker) then
+    local f = io.open(marker, 'w')
+    if f then
+      f:close()
+    end
+  end
+end
+
+-- Ask the store about a directory and keep what it says (also that it did
+-- not answer, so that it is not asked every second).
+local function read_settings(cli, cwd)
+  local ok, stdout = wezterm.run_child_process(core.settings_args(cli, cwd))
+  local e = ok and type(stdout) == 'string' and core.settings_entry(json_decode(stdout)) or nil
+  if not e then
+    e = { failed = true }
+  end
+  e.at = os.time()
+  local now = global('settings_now')
+  now.n = (type(now.n) == 'number' and now.n or 0) + 1
+  if now.n > 64 then
+    wezterm.GLOBAL.llembas_settings_cache = {}
+    now.n = 1
+  end
+  global('settings_cache')[cwd] = e
+  return not e.failed and e or nil
+end
+
+-- Make the settings of the pane's directory the ones that apply: read them
+-- when they are not known or old (or `force`), and tell the terminal's own
+-- part. Called when the active pane or its directory changes, and at every
+-- key of LLeMbas; it returns at once when nothing is new.
+local function follow(pane, force)
+  if not pane or not settings_awake() then
+    return
+  end
+  local cwd = local_cwd(pane)
+  if not cwd then
+    return
+  end
+  local now = global('settings_now')
+  local cached = global('settings_cache')[cwd]
+  local fresh = cached and type(cached.at) == 'number' and os.time() - cached.at < SETTINGS_SECONDS
+  if fresh and not force then
+    if now.cwd ~= cwd then
+      now.cwd = cwd
+      push_native()
+    end
+    return
+  end
+  -- one reading at a time; a reading that never came back is given up on
+  if type(now.busy) == 'number' and os.time() - now.busy < 15 then
+    return
+  end
+  local cli = M.find_cli()
+  if not cli then
+    return
+  end
+  now.busy = os.time()
+  local ok, err = pcall(function()
+    if has_store(cli) then
+      read_settings(cli, cwd)
+    end
+  end)
+  now.busy = false
+  if not ok then
+    wezterm.log_warn('LLeMbas: the settings could not be read: ' .. tostring(err))
+    return
+  end
+  if global('settings_cache')[cwd] then
+    now.cwd = cwd
+    push_native()
+  end
+end
+
+-- Keep what the person chose. level: 'here' (the pane's directory),
+-- 'everywhere' (this machine), or nil: here when this directory already has
+-- settings of its own, else everywhere. Returns what to add to the word said
+-- about it (where it was kept).
+local function remember(pane, key, value, level)
+  local choice = global('choice')
+  local cli = M.find_cli()
+  if not (cli and has_store(cli)) then
+    choice['k_' .. key] = value
+    push_native()
+    local told = global('told')
+    if cli and not told.remember then
+      told.remember = true
+      wezterm.log_warn('LLeMbas: ' .. core.messages.settings_session)
+      return core.messages.remember_needs_cli
+    end
+    return ''
+  end
+  global('settings_now').awake = true
+  local cwd = local_cwd(pane)
+  if not level then
+    local e = cwd and global('settings_cache')[cwd]
+    level = (e and not e.failed and e.directory ~= '') and 'here' or 'everywhere'
+  end
+  if level == 'here' and not cwd then
+    level = 'everywhere'
+  end
+  local args = core.settings_set_args(cli, level, cwd, key, value)
+  local ok = args and wezterm.run_child_process(args)
+  if not ok then
+    choice['k_' .. key] = value
+    push_native()
+    return core.messages.remember_failed
+  end
+  mark_chosen()
+  -- what was chosen for this run only no longer stands in the store's way
+  choice['k_' .. key] = nil
+  if cwd then
+    -- our own writing: what was known of every directory is old now
+    wezterm.GLOBAL.llembas_settings_cache = {}
+    global('settings_now').n = 0
+    follow(pane, true)
+  end
+  push_native()
+  return level == 'here' and core.messages.kept_here or core.messages.kept_everywhere
+end
+
 -- Where the panes' status records of this run of the terminal are.
 local function status_dir()
   local explicit = os.getenv 'LLEMBAS_TTY_STATUS_DIR'
@@ -424,7 +703,7 @@ end
 
 -- The mode a display is started in: what the person last chose, else the option.
 local function wanted_mode()
-  local chosen = global('choice').mode
+  local chosen = M.value 'mode'
   if core.MODES[chosen] then
     return chosen
   end
@@ -445,18 +724,22 @@ local function start_display(pane, cli, context_path)
     pane = pane:pane_id(),
     context = context_path,
     mode = wanted_mode(),
+    -- the chat model chosen in the terminal; none: the engine's own choice
+    model = M.value 'main_model',
     new = fresh['t' .. tostring(id)] == true,
   })
   fresh['t' .. tostring(id)] = false
   sweep_status()
   local display = pane:split {
     direction = 'Right',
-    size = opts.display.width,
+    size = core.setting_value('display_width', M.value 'display_width') or opts.display.width,
     args = is_windows() and args or core.held(args),
     cwd = pane_cwd(pane),
   }
   if display then
     global('display')['t' .. tostring(id)] = display:pane_id()
+    -- whose display it is: where a word about it is shown
+    global('display_for')['d' .. tostring(display:pane_id())] = pane:pane_id()
     -- the person goes on typing in their own pane
     pcall(function()
       pane:activate()
@@ -671,6 +954,10 @@ local function ask(window, pane, line, explicit_screen)
   end
 
   local display, session = display_of(pane)
+  if session and session.ask and session.ask.kind == 'placed' then
+    say(window, pane, core.messages.placed_first)
+    return
+  end
   if session and session.state == 'asking' then
     say(
       window,
@@ -719,6 +1006,9 @@ local function ask_prefix(pane, screen)
   local _, session = display_of(pane)
   if session then
     model, mode = session.model, session.mode
+  end
+  if not model then
+    model = M.value 'main_model'
   end
   if not model then
     local cli = M.find_cli()
@@ -775,6 +1065,11 @@ local function answer(which)
     end
     local display, session = need_display(window, pane)
     if not display then
+      return
+    end
+    if session.ask and session.ask.kind == 'placed' then
+      -- nothing to allow: the command is at their prompt, and theirs to run
+      say(window, pane, core.messages.placed_first)
       return
     end
     if session.state ~= 'asking' then
@@ -873,7 +1168,7 @@ local function choose_model(which, pick_event, title)
   end
 end
 
-local function model_picked(which)
+local function model_picked(which, level)
   return function(window, pane, id)
     if not core.is_model_ref(id) or not M.is_on 'ai' then
       return
@@ -882,8 +1177,14 @@ local function model_picked(which)
     if not cli then
       return
     end
-    wezterm.run_child_process(core.models_set_args(cli, which, id))
-    terminal_models(cli, true)
+    local kept = ''
+    if has_store(cli) then
+      kept = remember(pane, which == 'main' and 'main_model' or 'autocomplete_model', id, level)
+    else
+      -- a CLI without the store keeps the terminal's two models itself
+      wezterm.run_child_process(core.models_set_args(cli, which, id))
+      terminal_models(cli, true)
+    end
     if which == 'main' then
       local display, session = display_of(pane)
       if display and session then
@@ -895,37 +1196,176 @@ local function model_picked(which)
         end
       end
     end
-    say(window, pane, string.format(core.messages.model_set, id))
+    say(window, pane, string.format(core.messages.model_set, id) .. kept)
   end
 end
 
-local function choose_mode(window, pane)
-  if not ai_on(window, pane) then
-    return
+local function level_title(title, level)
+  if level == 'here' then
+    return title .. ' (for this directory)'
+  elseif level == 'everywhere' then
+    return title .. ' (for this machine)'
+  end
+  return title
+end
+
+local function choose_mode(pick_event, level)
+  return function(window, pane)
+    if not ai_on(window, pane) then
+      return
+    end
+    -- what manual means depends on the engine: one that places a command at
+    -- the prompt, or an older one that asks in the display first
+    local cli = M.find_cli()
+    local info = cli and cli_info(cli)
+    local manual = 'manual  ·  every command is asked before it is typed'
+    if info and core.cli_has(info, 'placed') then
+      manual = 'manual  ·  a command is placed at your prompt: Enter runs it, or change or dismiss it'
+    end
+    window:perform_action(
+      act.InputSelector {
+        title = level_title('LLeMbas: mode', level),
+        choices = {
+          { id = 'manual', label = manual },
+          { id = 'auto', label = 'auto  ·  commands the rules allow are typed and entered without asking' },
+        },
+        action = act.EmitEvent(pick_event),
+      },
+      pane
+    )
+  end
+end
+
+local function mode_picked(level)
+  return function(window, pane, id)
+    if not core.MODES[id] then
+      return
+    end
+    local kept = remember(pane, 'mode', id, level)
+    local display, session = display_of(pane)
+    if display and session then
+      display:send_text(core.display_line('mode', id))
+    end
+    say(window, pane, string.format(core.messages.mode_set, id) .. kept)
+  end
+end
+
+-- The display's part of the pane it opens beside.
+local WIDTHS = { 0.25, 0.33, 0.4, 0.5, 0.6 }
+
+local function choose_width(pick_event, level)
+  return function(window, pane)
+    local choices = {}
+    for i, w in ipairs(WIDTHS) do
+      choices[i] = { id = core.setting_text('display_width', w), label = core.setting_shown('display_width', w) }
+    end
+    window:perform_action(
+      act.InputSelector {
+        title = level_title('LLeMbas: display width', level),
+        choices = choices,
+        action = act.EmitEvent(pick_event),
+      },
+      pane
+    )
+  end
+end
+
+local function width_picked(level)
+  return function(window, pane, id)
+    local width = core.setting_value('display_width', id)
+    if not width then
+      return
+    end
+    local kept = remember(pane, 'display_width', width, level)
+    say(window, pane, string.format(core.messages.width_set, core.setting_shown('display_width', width)) .. kept)
+  end
+end
+
+-- What applies in this pane and where each comes from, with a line that
+-- forgets what this directory has of its own.
+local function show_settings(window, pane)
+  follow(pane, true)
+  local cli = M.find_cli()
+  local store = cli and has_store(cli)
+  local e = settings_entry()
+  local choices = {}
+  for _, s in ipairs(core.SETTINGS) do
+    local value, from, path = M.value(s.key)
+    choices[#choices + 1] = { id = 'k:' .. s.key, label = core.setting_line(s.key, value, from, path) }
+  end
+  if store and e and e.directory ~= '' then
+    choices[#choices + 1] = { id = 'forget', label = "Forget this directory's own settings  ·  " .. core.one_line(e.directory, 60) }
+  end
+  choices[#choices + 1] = { id = 'close', label = 'Close' }
+  local about = core.messages.settings_about
+  if not store then
+    about = core.messages.settings_session
   end
   window:perform_action(
     act.InputSelector {
-      title = 'LLeMbas: mode',
-      choices = {
-        { id = 'manual', label = 'manual  ·  every command is asked before it is typed' },
-        { id = 'auto', label = 'auto  ·  commands the rules allow are typed without asking' },
-      },
-      action = act.EmitEvent(EV.mode_pick),
+      title = 'LLeMbas: settings',
+      description = about .. '\r\n',
+      choices = choices,
+      action = act.EmitEvent(EV.settings_pick),
     },
     pane
   )
 end
 
-local function mode_picked(window, pane, id)
-  if not core.MODES[id] then
+local function settings_picked(window, pane, id)
+  if id ~= 'forget' then
     return
   end
-  global('choice').mode = id
-  local display, session = display_of(pane)
-  if display and session then
-    display:send_text(core.display_line('mode', id))
+  local cli = M.find_cli()
+  local cwd = local_cwd(pane)
+  local e = settings_entry()
+  if not (cli and cwd and has_store(cli) and e and e.directory ~= '') then
+    say(window, pane, core.messages.nothing_to_forget)
+    return
   end
-  say(window, pane, string.format(core.messages.mode_set, id))
+  wezterm.run_child_process(core.settings_forget_args(cli, cwd))
+  wezterm.GLOBAL.llembas_settings_cache = {}
+  global('settings_now').n = 0
+  follow(pane, true)
+  push_native()
+  say(window, pane, core.messages.forgot)
+end
+
+-- The AI's autocomplete, in words: is it on and by whose choice, the engine
+-- and the model it would use, when it last asked and what came back.
+local function autocomplete_status(window, pane)
+  follow(pane)
+  local lines = {}
+  local ai, ai_from, ai_path = M.value 'ai'
+  local on, on_from, on_path = M.value 'autocomplete'
+  if ai and on then
+    lines[#lines + 1] = 'AI autocomplete is on.'
+  elseif on then
+    lines[#lines + 1] = 'AI autocomplete is switched on, but AI is off: nothing is asked.'
+  else
+    lines[#lines + 1] = 'AI autocomplete is off: "LLeMbas: AI autocomplete on/off" in the command palette turns it on.'
+  end
+  lines[#lines + 1] = core.setting_line('ai', ai, ai_from, ai_path)
+  lines[#lines + 1] = core.setting_line('autocomplete', on, on_from, on_path)
+  if M.is_private(pane:pane_id()) then
+    lines[#lines + 1] = 'This pane is private: nothing of it is sent.'
+  end
+  lines[#lines + 1] = 'It needs the shell integration (it marks the line you type), the cursor at the end of the line,'
+  lines[#lines + 1] = 'three characters or more, and no suggestion from your own history for that line.'
+  local n = native()
+  if n and n.complete_status then
+    local ok, text = pcall(n.complete_status)
+    if ok and type(text) == 'string' then
+      for line in (text .. '\n'):gmatch('([^\n]*)\n') do
+        if line ~= '' then
+          lines[#lines + 1] = core.clean(line, false)
+        end
+      end
+    end
+  else
+    lines[#lines + 1] = core.messages.needs_terminal
+  end
+  tell(window, pane, table.concat(lines, '\r\n'))
 end
 
 ----------------------------------------------------------------------------
@@ -984,17 +1424,17 @@ local SWITCH_NAMES = {
   autocomplete = 'AI autocomplete',
 }
 
-local function switch(name)
+local function switch(name, level)
   return function(window, pane)
     local on = not M.is_on(name)
-    global('switch')[name] = on
+    local kept = remember(pane, name, on, level)
     push_native()
     local n = native()
     if name ~= 'ai' and not (n and n.configure) then
       tell(window, pane, core.messages.needs_terminal)
       return
     end
-    say(window, pane, string.format(core.messages.switched, SWITCH_NAMES[name], on and 'on' or 'off'))
+    say(window, pane, string.format(core.messages.switched, SWITCH_NAMES[name], on and 'on' or 'off') .. kept)
   end
 end
 
@@ -1054,10 +1494,20 @@ local function store_status(pane, rec)
   end
 end
 
-local function status_changed(pane, value)
+local function status_changed(window, pane, value)
   local rec = core.parse_status(value)
   if not rec then
     return
+  end
+  -- a new prompt of the pane the person is in: its directory may be another
+  if rec.state == 'prompt' then
+    local active
+    pcall(function()
+      active = window:active_pane()
+    end)
+    if not active or active:pane_id() == pane:pane_id() then
+      follow(pane)
+    end
   end
   if M.is_on 'ai' and is_local(pane) then
     store_status(pane, rec)
@@ -1073,9 +1523,93 @@ local function status_changed(pane, value)
 end
 
 ----------------------------------------------------------------------------
+-- A word that stands where the person is, for as long as it holds: LLeMbas
+-- waits for an answer (with the keys that give it), or a command it placed at
+-- their prompt waits for them. Drawn by the terminal at the cursor's row;
+-- nothing is written to the pane.
+
+-- The pane of the person a display belongs to: the one it was started from
+-- while that is in the tab, else the active pane, else any other pane.
+local function person_pane(window, display, tab)
+  local did = display:pane_id()
+  local started_from = global('display_for')['d' .. tostring(did)]
+  local active
+  pcall(function()
+    active = window:active_pane()
+  end)
+  local active_id = active and active:pane_id()
+  local first, has_active
+  for _, p in ipairs(tab:panes()) do
+    local id = p:pane_id()
+    if id ~= did then
+      if id == started_from then
+        return id
+      end
+      first = first or id
+      has_active = has_active or id == active_id
+    end
+  end
+  return has_active and active_id or first
+end
+
+-- What stands in the person's pane for this display's state; nil for nothing.
+local function hint_for(session)
+  local asked = session and session.ask
+  if not asked or not M.is_on 'ai' then
+    return nil
+  end
+  if asked.kind == 'placed' then
+    return core.messages.placed, true
+  end
+  return string.format(core.messages.asks, asked.text, key_name('approve', 'LLeMbas: approve'), key_name('deny', 'LLeMbas: deny')),
+    false
+end
+
+-- Make what stands in the tab of `pane` what its display says now.
+local function sync_hint(window, pane)
+  local n = native()
+  if not (n and n.hint) or not pane then
+    return
+  end
+  local tab = pane:tab()
+  if not tab then
+    return
+  end
+  local display, session = display_of(pane)
+  if not display then
+    return -- a display that is gone takes its word with it (the terminal sees to that)
+  end
+  local did = display:pane_id()
+  local key = 'd' .. tostring(did)
+  local shown = global('hint')
+  local text, gentle = hint_for(session)
+  local target = text and person_pane(window, display, tab) or nil
+  local want = target and (tostring(target) .. ' ' .. text) or ''
+  local have = shown[key] or ''
+  if have == want then
+    return
+  end
+  local old = tonumber(have:match('^(%d+) '))
+  if old and old ~= target then
+    pcall(n.hint, old, nil)
+  end
+  if target then
+    pcall(n.hint, target, text, gentle, did)
+  end
+  shown[key] = want
+end
+
+----------------------------------------------------------------------------
 -- The session bar and the tab mark
 
 local function update_status(window, pane)
+  -- the active pane, or its directory, may have changed: its settings apply,
+  -- and what stands in it is what its display says
+  follow(pane)
+  sync_hint(window, pane)
+  if not opts.session_bar then
+    return
+  end
   local shown = global('bar')
   local key = 'w' .. tostring(window:window_id())
   local session = pane_session(pane)
@@ -1107,30 +1641,44 @@ local PALETTE = {
   { 'LLeMbas: ask the model', 'ask', 'md_comment_question_outline' },
   { 'LLeMbas: ask about this screen', 'ask_screen', 'md_monitor_eye' },
   { 'LLeMbas: open the CLI', 'cli', 'md_console' },
-  { 'LLeMbas: AI on/off', 'ai', 'md_power' },
   { 'LLeMbas: approve (allow once)', 'approve', 'md_check' },
   { 'LLeMbas: approve always', 'always', 'md_check_all' },
   { 'LLeMbas: deny', 'deny', 'md_close' },
   { 'LLeMbas: stop the turn', 'stop', 'md_stop' },
   { 'LLeMbas: new conversation', 'new', 'md_plus_box_outline' },
   { 'LLeMbas: show/hide the display', 'display', 'md_dock_right' },
-  { 'LLeMbas: choose model', 'model', 'md_brain' },
-  { 'LLeMbas: choose autocomplete model', 'ac_model', 'md_brain' },
-  { 'LLeMbas: choose mode', 'mode', 'md_shield_check_outline' },
   { 'LLeMbas: private pane on/off', 'private', 'md_eye_off_outline' },
-  { 'LLeMbas: suggestions on/off', 'suggestions', 'md_format_text' },
-  { 'LLeMbas: syntax highlighting on/off', 'highlight', 'md_palette_outline' },
-  { 'LLeMbas: AI autocomplete on/off', 'autocomplete', 'md_auto_fix' },
+  { 'LLeMbas: settings', 'settings', 'md_tune' },
+  { 'LLeMbas: autocomplete status', 'ac_status', 'md_stethoscope' },
   { 'LLeMbas: clear command history', 'clear_history', 'md_delete_outline' },
   { 'LLeMbas: log in', 'login', 'md_login' },
   { 'LLeMbas: open LLeMbas IDE here', 'ide', 'md_code_braces' },
   { 'LLeMbas: set up (CLI and IDE)', 'setup', 'md_download' },
 }
 
+-- What the person sets is in the palette twice: kept for this directory
+-- ("here"), or for this machine ("everywhere"). Its key, where it has one,
+-- keeps it where this directory's settings already are.
+local PALETTE_LEVELLED = {
+  { 'LLeMbas: AI on/off', 'ai', 'md_power' },
+  { 'LLeMbas: AI autocomplete on/off', 'autocomplete', 'md_auto_fix' },
+  { 'LLeMbas: suggestions on/off', 'suggestions', 'md_format_text' },
+  { 'LLeMbas: syntax highlighting on/off', 'highlight', 'md_palette_outline' },
+  { 'LLeMbas: choose model', 'model', 'md_brain' },
+  { 'LLeMbas: choose autocomplete model', 'ac_model', 'md_brain' },
+  { 'LLeMbas: choose mode', 'mode', 'md_shield_check_outline' },
+  { 'LLeMbas: display width', 'width', 'md_arrow_expand_horizontal' },
+}
+
 local function palette()
   local entries = {}
-  for i, e in ipairs(PALETTE) do
-    entries[i] = { brief = e[1], action = act.EmitEvent(EV[e[2]]), icon = e[3] }
+  for _, e in ipairs(PALETTE) do
+    entries[#entries + 1] = { brief = e[1], action = act.EmitEvent(EV[e[2]]), icon = e[3] }
+  end
+  for _, e in ipairs(PALETTE_LEVELLED) do
+    entries[#entries + 1] = { brief = e[1] .. ' — here', action = act.EmitEvent(EV[e[2] .. '_here']), icon = e[3] }
+    entries[#entries + 1] =
+      { brief = e[1] .. ' — everywhere', action = act.EmitEvent(EV[e[2] .. '_everywhere']), icon = e[3] }
   end
   return entries
 end
@@ -1143,69 +1691,93 @@ local function register_events()
   end
   registered = true
 
-  wezterm.on(EV.ask, ask_key(EV.ask_line, 'Ask LLeMbas. It is given the last commands of this pane and their output.', false))
-  wezterm.on(EV.ask_screen, ask_key(EV.ask_screen_line, 'Ask LLeMbas about what is on this screen.', true))
-  wezterm.on(EV.ask_line, function(window, pane, line)
+  -- Every key and palette entry of LLeMbas goes through this: from the first
+  -- of them on, the settings the person chose are read and followed.
+  local function on(event, handler)
+    wezterm.on(event, function(window, pane, ...)
+      global('settings_now').awake = true
+      follow(pane)
+      return handler(window, pane, ...)
+    end)
+  end
+  -- An event, and the same kept for this directory or for this machine.
+  local function on_levels(name, make)
+    on(EV[name], make(nil))
+    for level in pairs(LEVELS) do
+      on(EV[name .. '_' .. level], make(level))
+    end
+  end
+
+  on(EV.ask, ask_key(EV.ask_line, 'Ask LLeMbas. It is given the last commands of this pane and their output.', false))
+  on(EV.ask_screen, ask_key(EV.ask_screen_line, 'Ask LLeMbas about what is on this screen.', true))
+  on(EV.ask_line, function(window, pane, line)
     ask(window, pane, line, false)
   end)
-  wezterm.on(EV.ask_screen_line, function(window, pane, line)
+  on(EV.ask_screen_line, function(window, pane, line)
     ask(window, pane, line, true)
   end)
-  wezterm.on(EV.cli, open_cli)
-  wezterm.on(EV.ai, switch 'ai')
-  wezterm.on(EV.approve, answer 'approve')
-  wezterm.on(EV.always, answer 'always')
-  wezterm.on(EV.deny, answer 'deny')
-  wezterm.on(EV.stop, stop)
-  wezterm.on(EV.new, new_conversation)
-  wezterm.on(EV.display, toggle_display)
-  wezterm.on(EV.model, choose_model('main', EV.model_pick, 'LLeMbas: model'))
-  wezterm.on(EV.model_pick, model_picked 'main')
-  wezterm.on(EV.ac_model, choose_model('autocomplete', EV.ac_model_pick, 'LLeMbas: autocomplete model'))
-  wezterm.on(EV.ac_model_pick, model_picked 'autocomplete')
-  wezterm.on(EV.mode, choose_mode)
-  wezterm.on(EV.mode_pick, mode_picked)
-  wezterm.on(EV.private, toggle_private)
-  wezterm.on(EV.suggestions, switch 'suggestions')
-  wezterm.on(EV.highlight, switch 'highlight')
-  wezterm.on(EV.autocomplete, switch 'autocomplete')
-  wezterm.on(EV.clear_history, clear_history)
-  wezterm.on(EV.login, login)
-  wezterm.on(EV.ide, open_ide)
-  wezterm.on(EV.setup, setup)
+  on(EV.cli, open_cli)
+  on(EV.approve, answer 'approve')
+  on(EV.always, answer 'always')
+  on(EV.deny, answer 'deny')
+  on(EV.stop, stop)
+  on(EV.new, new_conversation)
+  on(EV.display, toggle_display)
+  for _, name in ipairs { 'ai', 'suggestions', 'highlight', 'autocomplete' } do
+    on_levels(name, function(level)
+      return switch(name, level)
+    end)
+  end
+  local function pick_event(name, level)
+    return EV[name .. '_pick' .. (level and ('_' .. level) or '')]
+  end
+  on_levels('model', function(level)
+    return choose_model('main', pick_event('model', level), level_title('LLeMbas: model', level))
+  end)
+  on_levels('model_pick', function(level)
+    return model_picked('main', level)
+  end)
+  on_levels('ac_model', function(level)
+    return choose_model('autocomplete', pick_event('ac_model', level), level_title('LLeMbas: autocomplete model', level))
+  end)
+  on_levels('ac_model_pick', function(level)
+    return model_picked('autocomplete', level)
+  end)
+  on_levels('mode', function(level)
+    return choose_mode(pick_event('mode', level), level)
+  end)
+  on_levels('mode_pick', mode_picked)
+  on_levels('width', function(level)
+    return choose_width(pick_event('width', level), level)
+  end)
+  on_levels('width_pick', width_picked)
+  on(EV.settings, show_settings)
+  on(EV.settings_pick, settings_picked)
+  on(EV.ac_status, autocomplete_status)
+  on(EV.private, toggle_private)
+  on(EV.clear_history, clear_history)
+  on(EV.login, login)
+  on(EV.ide, open_ide)
+  on(EV.setup, setup)
   wezterm.on(EV.dismiss, function() end)
 
   wezterm.on('user-var-changed', function(window, pane, name, value)
-    if name == 'lembas_state' and value == 'idle' then
-      deliver_pending(pane)
-    elseif name == 'lembas_ask' then
-      -- The display asks: said where the person is, with the keys that answer.
-      local asked = core.parse_ask(value)
-      local session = asked and pane_session(pane)
-      if asked and session and session.display and M.is_on 'ai' then
-        local n = native()
-        local at = window:active_pane()
-        if n and n.notice and at then
-          pcall(
-            n.notice,
-            at,
-            string.format(
-              core.messages.asks,
-              asked.text,
-              key_name('approve', 'LLeMbas: approve'),
-              key_name('deny', 'LLeMbas: deny')
-            )
-          )
-        end
+    if name == 'lembas_state' or name == 'lembas_ask' then
+      if name == 'lembas_state' and value == 'idle' then
+        deliver_pending(pane)
+      end
+      -- The display asks, or no longer does: said where the person is, with
+      -- the keys that answer, for as long as it waits.
+      local session = pane_session(pane)
+      if session and session.display then
+        sync_hint(window, pane)
       end
     elseif name == core.STATUS_VAR then
-      status_changed(pane, value)
+      status_changed(window, pane, value)
     end
   end)
 
-  if opts.session_bar then
-    wezterm.on('update-status', update_status)
-  end
+  wezterm.on('update-status', update_status)
   if opts.tab_marker then
     wezterm.on('format-tab-title', format_tab_title)
   end
