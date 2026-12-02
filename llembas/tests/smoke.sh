@@ -95,9 +95,11 @@ if [ "$P" = LLEMBAS_TERM ]; then
   # (show-keys is the gui binary's; it needs its libraries but no display.)
   if keys="$(clean "$TERMINAL" show-keys --lua 2>"$work/keys-err.txt")"; then
     expect "built-in configuration binds the ask key" "$keys" "llembas-ask"
-    expect "the keys for the two lists of models" "$keys" "llembas-model-key.*llembas-autocomplete-model-key|llembas-autocomplete-model-key.*llembas-model-key"
+    expect "the key for the list of chat models" "$keys" "key = 'M', action = act.EmitEvent 'llembas-model-key'"
+    expect "the key for the list of autocomplete models" "$keys" "key = 'M', action = act.EmitEvent 'llembas-autocomplete-model-key'"
     expect "the mode key" "$keys" "llembas-mode-next-key"
-    expect "the palette chord that LLeMbas IDE has too, and the terminal's second one" "$keys" "llembas-pass-ctrl-shift-p.*llembas-palette|llembas-palette.*llembas-pass-ctrl-shift-p"
+    expect "the palette chord, which LLeMbas IDE has too" "$keys" "key = 'P', action = act.EmitEvent 'llembas-pass-ctrl-shift-p'"
+    expect "the terminal's palette on a chord of its own" "$keys" "key = 'P', action = act.EmitEvent 'llembas-palette'"
     plain="$(clean "$TERMINAL" --skip-config show-keys --lua 2>/dev/null)"
     if printf '%s' "$plain" | grep -q llembas-ask; then bad "--skip-config still has the layer"; else ok "--skip-config is the plain terminal"; fi
     # A person's file of the terminal's earlier name is read where it is while there is none
