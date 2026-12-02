@@ -101,7 +101,9 @@ Description: A terminal with LLeMbas built in
  It installs beside WezTerm and shares nothing with it.
 CONTROL
 echo "/etc/profile.d/llembas-tty.sh" > "$root/DEBIAN/conffiles"
-dpkg-deb --root-owner-group -b "$root" "$OUT/llembas-tty_${debver}_${ARCH}.deb" >/dev/null
+# The file is named by the version as written (a dash): a forge's upload turns ~ into a dot, and
+# SHA256SUMS would then name a file that is not there. The package's own Version keeps the ~.
+dpkg-deb --root-owner-group -b "$root" "$OUT/llembas-tty_${VERSION}_${ARCH}.deb" >/dev/null
 base="${VERSION%%-*}"
 if [ "$VERSION" != "$base" ]; then
   dpkg --compare-versions "$debver" lt "$base" || { echo "package: $debver does not sort below $base" >&2; exit 1; }

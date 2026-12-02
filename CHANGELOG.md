@@ -3,6 +3,14 @@
 What changed in each release of LLeMbas TTY. WezTerm's own changes are in
 `docs/changelog.md`, as upstream keeps them.
 
+## Unreleased
+
+### Fixed
+
+- The `.deb` file is named by the version as written (`llembas-tty_1.0.0-beta.2_amd64.deb`). In
+  1.0.0-beta.1 its name carried Debian's `~`, which a forge's upload turns into a dot, so the
+  release's `SHA256SUMS` named a file that was not there under that name.
+
 ## 1.0.0-beta.1 — 2026-12-02
 
 ### Added
