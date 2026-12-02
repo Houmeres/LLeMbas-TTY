@@ -280,9 +280,65 @@ function M.cap_chars(text, max)
   return text
 end
 
--- A value shown on one line: cleaned, trimmed, capped.
+-- Is this code point one that is drawn as nothing, or that changes how its
+-- neighbours are drawn (zero-width, bidirectional controls, variation
+-- selectors, tags)? What a pane said is shown without them: text that reads
+-- one way and is another must not stand in a notice.
+function M.is_invisible(cp)
+  return cp == 0xAD
+    or cp == 0x34F
+    or cp == 0x61C
+    or (cp >= 0x115F and cp <= 0x1160)
+    or (cp >= 0x17B4 and cp <= 0x17B5)
+    or (cp >= 0x180B and cp <= 0x180F)
+    or (cp >= 0x200B and cp <= 0x200F)
+    or (cp >= 0x2028 and cp <= 0x202E)
+    or (cp >= 0x2060 and cp <= 0x206F)
+    or cp == 0x3164
+    or (cp >= 0xFE00 and cp <= 0xFE0F)
+    or cp == 0xFEFF
+    or cp == 0xFFA0
+    or (cp >= 0xFFF9 and cp <= 0xFFFB)
+    or (cp >= 0x1BCA0 and cp <= 0x1BCA3)
+    or (cp >= 0x1D173 and cp <= 0x1D17A)
+    or (cp >= 0xE0000 and cp <= 0xE0FFF)
+end
+
+-- Clean UTF-8 (M.clean's result) without the characters of M.is_invisible.
+function M.visible(text)
+  if not text:find('[\194\205\216\225\226\227\239\240\243]') then
+    return text
+  end
+  local out = {}
+  local n = 0
+  local i = 1
+  local len = #text
+  while i <= len do
+    local b = text:byte(i)
+    local l = utf8_len_at(text, i) or 1
+    local cp = b
+    if l == 2 then
+      cp = (b % 0x20) * 0x40 + (text:byte(i + 1) % 0x40)
+    elseif l == 3 then
+      cp = (b % 0x10) * 0x1000 + (text:byte(i + 1) % 0x40) * 0x40 + (text:byte(i + 2) % 0x40)
+    elseif l == 4 then
+      cp = (b % 0x08) * 0x40000
+        + (text:byte(i + 1) % 0x40) * 0x1000
+        + (text:byte(i + 2) % 0x40) * 0x40
+        + (text:byte(i + 3) % 0x40)
+    end
+    if not M.is_invisible(cp) then
+      n = n + 1
+      out[n] = text:sub(i, i + l - 1)
+    end
+    i = i + l
+  end
+  return table.concat(out)
+end
+
+-- A value shown on one line: cleaned, nothing invisible in it, trimmed, capped.
 function M.one_line(text, max)
-  local s = M.clean(text, false)
+  local s = M.visible(M.clean(text, false))
   s = s:gsub('^%s+', ''):gsub('%s+$', '')
   return M.cap_chars(s, max or M.LIMITS.value_chars)
 end
@@ -554,9 +610,11 @@ end
 ----------------------------------------------------------------------------
 -- The session a pane publishes
 
--- session_from_vars(user_vars) -> nil when the pane is not a LLeMbas pane,
--- else a table of cleaned values. Everything in user_vars was written by
--- whatever runs in the pane: it is text, and only ever shown as text.
+-- session_from_vars(user_vars) -> nil when the pane says nothing of a
+-- session, else a table of cleaned values. Everything in user_vars was
+-- written by whatever runs in the pane: it is text, and only ever shown as
+-- text. It never says which pane is the display or where anything is sent:
+-- that is M.display_runs, by what the layer itself started.
 function M.session_from_vars(vars)
   if type(vars) ~= 'table' then
     return nil
@@ -691,14 +749,16 @@ function M.bar_items(session, fields, private, ai_off)
   return items
 end
 
--- Does a pane of this tab wait for the person?
-function M.tab_needs_person(panes)
-  if type(panes) ~= 'table' then
+-- Does a pane of this tab wait for the person? Only a pane the terminal
+-- knows to run LLeMbas counts (`trusted(pane)`, M.is_engine and the display
+-- the layer started): any program can set the variable that says "asking".
+function M.tab_needs_person(panes, trusted)
+  if type(panes) ~= 'table' or type(trusted) ~= 'function' then
     return false
   end
   for _, p in ipairs(panes) do
     local s = M.session_from_vars(p.user_vars)
-    if s and s.state == 'asking' then
+    if s and s.state == 'asking' and trusted(p) then
       return true
     end
   end
@@ -708,10 +768,10 @@ end
 -- The title of a tab that waits for the person, or nil for "leave the tab to
 -- the terminal". tab: { tab_index, tab_title, active_pane = { title }, panes }.
 function M.tab_title(tab, opts)
-  if type(tab) ~= 'table' or not M.tab_needs_person(tab.panes) then
+  opts = opts or {}
+  if type(tab) ~= 'table' or not M.tab_needs_person(tab.panes, opts.trusted) then
     return nil
   end
-  opts = opts or {}
   local title = tab.tab_title
   if type(title) ~= 'string' or title == '' then
     title = tab.active_pane and tab.active_pane.title or ''
@@ -742,22 +802,114 @@ function M.tab_title(tab, opts)
   }
 end
 
--- Which pane of a tab is the terminal's display. panes: a list of
--- { pane_id =, user_vars = }. `started`: the id of a pane the layer started
--- as the display, which may not have said anything yet. A pane running the
--- CLI's own interface is never the display.
-function M.find_display_pane(panes, started)
-  local starting
-  for _, p in ipairs(panes or {}) do
-    local s = M.session_from_vars(p.user_vars)
-    if s and s.display then
-      return p.pane_id
-    end
-    if started ~= nil and p.pane_id == started and not s then
-      starting = p.pane_id
+-- THE trust rule, in one place: the terminal trusts only what it started.
+--
+-- The display of a tab is the pane the layer itself split and started the
+-- engine in. Nothing a pane says of itself makes it a display: user
+-- variables are set by whatever prints to a pane - a file shown with `cat`,
+-- a line of a log, a host reached over SSH - and they stay when the program
+-- that set them is gone. So what the layer writes anywhere (a question, the
+-- path of a context file, an answer to an approval, a model or a mode) goes
+-- to the pane it remembers by its id, and only while the program in front of
+-- that pane is still the one the layer started there.
+
+-- Is `exe` (the executable of a process, as the system names it) the LLeMbas
+-- CLI the layer resolved? `cli` is the path the layer starts, `real` the
+-- same with its links followed (or nil). A program that was replaced on disk
+-- while it runs is named with " (deleted)" after its path: it is still the
+-- program that was started.
+function M.is_engine(exe, cli, real)
+  if type(exe) ~= 'string' or exe == '' or type(cli) ~= 'string' or cli == '' then
+    return false
+  end
+  local path = exe:gsub(' %(deleted%)$', '')
+  return path == cli or (type(real) == 'string' and real ~= '' and path == real)
+end
+
+local function has_engine(info, cli, real, depth)
+  if type(info) ~= 'table' or depth > 4 then
+    return false
+  end
+  if M.is_engine(info.executable, cli, real) then
+    return true
+  end
+  if type(info.children) == 'table' then
+    for _, child in pairs(info.children) do
+      if has_engine(child, cli, real, depth + 1) then
+        return true
+      end
     end
   end
-  return starting
+  return false
+end
+
+-- Does the display the layer started still run in its pane?
+--   info:    what the terminal says of the process in front of the pane
+--            (pane:get_foreground_process_info()): { executable, argv,
+--            children = { … } }, or nil when it cannot say
+--   started: the command the layer started in that pane, word for word
+--   cli, real: as for M.is_engine
+-- true: the process in front is the engine itself, or the very command the
+-- layer started (the shell that holds the pane, see M.held) with the engine
+-- running under it. false: something else is in front, or the engine is
+-- gone. nil: it cannot be known - and then nothing is sent.
+function M.display_runs(info, started, cli, real)
+  if type(info) ~= 'table' then
+    return nil
+  end
+  if M.is_engine(info.executable, cli, real) then
+    return true
+  end
+  if type(started) ~= 'table' or type(info.argv) ~= 'table' or #started == 0 or #info.argv ~= #started then
+    return false
+  end
+  for i, word in ipairs(started) do
+    if info.argv[i] ~= word then
+      return false
+    end
+  end
+  if type(info.children) ~= 'table' then
+    return false
+  end
+  for _, child in pairs(info.children) do
+    if has_engine(child, cli, real, 1) then
+      return true
+    end
+  end
+  return false
+end
+
+-- A command as one string for wezterm.GLOBAL (which keeps no lists), and back.
+function M.join_args(args)
+  return table.concat(args, '\31')
+end
+
+function M.split_args(text)
+  local out = {}
+  if type(text) ~= 'string' or text == '' then
+    return out
+  end
+  for word in (text .. '\31'):gmatch('([^\31]*)\31') do
+    out[#out + 1] = word
+  end
+  return out
+end
+
+-- The last line of a pane's text that says something, for the reason a
+-- display gave when it could not start. It is what the engine printed: text.
+function M.last_line(text)
+  local last = ''
+  if type(text) ~= 'string' then
+    return last
+  end
+  -- colours and titles go whole, not only their first byte
+  text = text:gsub('\27%[[%d;:?]*[%a@~]', ''):gsub('\27%][^\7\27]*\7?', '')
+  for line in (M.clean(text, true) .. '\n'):gmatch('([^\n]*)\n') do
+    if line:match('%S') then
+      last = line
+    end
+  end
+  return M.one_line(last, 160)
 end
 
 ----------------------------------------------------------------------------
@@ -1211,10 +1363,19 @@ M.DISPLAY_KEYS = { approve = '/approve\r', always = '/always\r', deny = '/deny\r
 -- The display ends at once when it cannot start (not logged in, one runs for
 -- this window already), and a pane that closes at once says nothing. So on
 -- systems with a shell it is started through this, which keeps the pane with
--- the display's own sentence until Enter. The command's words are handed over
--- as arguments, never as text of the script.
-M.DISPLAY_HOLD = '"$@"; s=$?; [ "$s" -eq 0 ] && exit 0; '
-  .. [[printf '\n[LLeMbas ended (status %s). Press Enter to close this pane.] ' "$s"; read -r _]]
+-- the display's own sentence. The command's words are handed over as
+-- arguments, never as text of the script.
+--
+-- Nothing here reads from the pane: a shell that waited for Enter would take
+-- the person's next question for it. When the engine has ended, the
+-- variables it published are emptied (an engine that was killed leaves them
+-- standing), and the shell sleeps until Ctrl+C or until the layer closes the
+-- pane, which it does when the next display starts.
+M.DISPLAY_HOLD = '"$@"; s=$?; '
+  .. [[printf '\033]1337;SetUserVar=%s=\007' lembas_state lembas_ask lembas_surface lembas_session lembas_model lembas_mode; ]]
+  .. '[ "$s" -eq 0 ] && exit 0; '
+  .. [[printf '\n[LLeMbas ended (status %s). Ctrl+C closes this pane; so does your next question.]\n' "$s"; ]]
+  .. "trap 'exit 0' INT TERM HUP; while :; do sleep 3600; done"
 
 function M.held(args)
   local out = { '/bin/sh', '-c', M.DISPLAY_HOLD, 'llembas-display' }
@@ -1877,6 +2038,8 @@ M.messages = {
   remote = 'LLeMbas works in local panes for now: this pane runs somewhere else.',
   write_failed = 'The terminal context could not be written (%s). The question was sent alone.',
   no_display = 'LLeMbas is not running in this tab: ask it something first.',
+  display_unsure = 'Nothing was sent: the terminal could not see that LLeMbas still runs in its display.',
+  cli_pane = 'This pane runs LLeMbas itself: type your question there.',
   nothing_waits = 'LLeMbas is not waiting for an answer.',
   answer_first = 'LLeMbas is waiting for an answer: allow or deny first (%s, %s).',
   asks = 'LLeMbas asks: %s  (%s allow, %s deny)',

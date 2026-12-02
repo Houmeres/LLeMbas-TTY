@@ -264,6 +264,18 @@ pub fn register(lua: &Lua) -> anyhow::Result<()> {
         lua.create_function(|_, _: ()| Ok(config::DATA_DIR.to_string_lossy().into_owned()))?,
     )?;
 
+    // real_path(path): a path with its links followed, as the system names
+    // the program of a running process; nil when there is no such file. The
+    // layer compares it with the program in front of a pane.
+    module.set(
+        "real_path",
+        lua.create_function(|_, path: String| {
+            Ok(std::fs::canonicalize(&path)
+                .ok()
+                .map(|real| real.to_string_lossy().into_owned()))
+        })?,
+    )?;
+
     // set_private(pane id, on): a private pane's commands are not remembered
     // and nothing of it is sent to LLeMbas for a completion.
     module.set(

@@ -169,6 +169,22 @@ while you have not asked. The context is written to a file only you can read,
 in the terminal's runtime directory; LLeMbas deletes it after reading it and
 the terminal removes any that are left after ten minutes.
 
+**What the terminal trusts: only what it started.** The display of a tab is the pane the
+terminal itself opened and started `lembas terminal` in, remembered by that pane's id. A
+question, the name of its context file, an answer to something LLeMbas asked, a model or a
+mode are written to that pane and to no other — and only while the program in front of it is
+still the LLeMbas CLI the terminal started there, which it looks at each time before it
+writes (when it cannot tell, it writes nothing and says so). What a pane *says* of itself
+counts for nothing: the variables by which LLeMbas publishes its model, mode and state can be
+set by anything that prints to a pane — a file shown with `cat`, a line of a log, a host
+reached over SSH. From the display they are shown, cleaned of control and invisible
+characters; from any other pane they are not looked at, except in a pane whose program in
+front is the CLI itself (opened whole with `Ctrl+Shift+S`), where they fill the session bar.
+The ask line never writes into such a pane: the CLI has its own line for questions. When
+the engine in a display has ended, that pane is no display any more and the next question
+opens a new one. (The `cli` option must name the program itself or a link to it; a wrapper
+script that starts it is not recognised as the engine, and nothing would be sent.)
+
 **While a conversation runs**, LLeMbas can read the pane you asked from and type commands
 into it, by its own permissions: in manual mode a command is placed at your prompt for you
 to run, and only at an empty prompt — nothing is ever added to what you typed. That is the

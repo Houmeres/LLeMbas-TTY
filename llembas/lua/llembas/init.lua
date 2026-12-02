@@ -9,8 +9,14 @@
 -- the command palette and registers event handlers, and that is all. No
 -- process is started, no text of any pane is read and nothing leaves the
 -- machine until the person presses one of those keys or picks one of those
--- entries. The session bar reads only the variables that a program in the
--- pane set for the terminal (OSC 1337 SetUserVar), never the pane's text.
+-- entries. The session bar reads only the variables that LLeMbas set for the
+-- terminal (OSC 1337 SetUserVar), never the pane's text.
+--
+-- The terminal trusts only what it started (core, *THE trust rule*): the
+-- display of a tab is the pane this file split and started the engine in,
+-- remembered by its id, and nothing is ever written to any other pane - nor
+-- to that one once the engine is no longer the program in front of it.
+-- Variables a pane sets are shown (sanitised), never obeyed.
 -- With AI switched off (the `ai` option, and a key at any moment) every key
 -- of the layer but the switch does nothing.
 --
@@ -438,10 +444,6 @@ end
 ----------------------------------------------------------------------------
 -- Panes
 
-local function pane_session(pane)
-  return core.session_from_vars(pane:get_user_vars())
-end
-
 local function pane_cwd(pane)
   local ok, value = pcall(function()
     return pane:get_current_working_dir()
@@ -459,25 +461,145 @@ local function tab_key(tab)
   return ok and type(id) == 'number' and id or 0
 end
 
--- The display of the tab that `pane` is in: the pane, and its session (nil
--- while it is still starting). nil when the tab has none.
-local function display_of(pane)
+-- The CLI's path with its links followed, as the system names the program
+-- of a running process; nil where the terminal's own part cannot say.
+local function real_path(path)
+  local n = native()
+  if n and n.real_path then
+    local ok, real = pcall(n.real_path, path)
+    if ok and type(real) == 'string' and real ~= '' then
+      return real
+    end
+  end
+  return nil
+end
+
+-- Is the program in front of this pane the LLeMbas CLI itself (its own
+-- interface, opened whole in a tab)? By the process, never by what the pane
+-- says. Only ever a reason to show something or to leave the pane alone.
+local function engine_in_front(pane)
+  local cli = M.find_cli()
+  if not cli then
+    return false
+  end
+  local ok, name = pcall(function()
+    return pane:get_foreground_process_name()
+  end)
+  return ok and core.is_engine(name, cli, real_path(cli))
+end
+
+-- How long a display that was seen running is taken to run, where nothing
+-- is sent: the bar and the notice are drawn every second, and looking at
+-- the processes each time would be work for nothing. Before anything is
+-- written to a display it is always looked at anew.
+local SEEN_SECONDS = 5
+-- A display just started may not have its engine under it yet.
+local START_SECONDS = 2
+
+local function forget_display(tab_id, id, still_there)
+  local dkey = 'd' .. tostring(id)
+  global('display')['t' .. tostring(tab_id)] = nil
+  global('display_args')[dkey] = nil
+  global('display_cli')[dkey] = nil
+  global('display_real')[dkey] = nil
+  global('display_seen')[dkey] = nil
+  global('display_started')[dkey] = nil
+  -- the pane of a display that ended stays with its last sentence until the
+  -- next one starts: then the layer closes it
+  global('display_dead')['t' .. tostring(tab_id)] = still_there and id or nil
+  local n = native()
+  local shown = global('hint')[dkey]
+  if n and n.hint and type(shown) == 'string' then
+    local old = tonumber(shown:match('^(%d+) '))
+    if old then
+      pcall(n.hint, old, nil)
+    end
+  end
+  global('hint')[dkey] = nil
+end
+
+-- Does the display the layer started in this pane still run there?
+-- true, false, or nil when it cannot be known (core.display_runs).
+local function display_runs(display)
+  local dkey = 'd' .. tostring(display:pane_id())
+  local ok, info = pcall(function()
+    return display:get_foreground_process_info()
+  end)
+  local runs = core.display_runs(
+    ok and info or nil,
+    core.split_args(global('display_args')[dkey]),
+    global('display_cli')[dkey],
+    global('display_real')[dkey]
+  )
+  if runs == false then
+    local started = global('display_started')[dkey]
+    if type(started) == 'number' and os.time() - started <= START_SECONDS then
+      return nil -- still starting
+    end
+  end
+  return runs
+end
+
+-- The display of the tab that `pane` is in: the pane the layer started
+-- there, while it is still in that tab and the engine still runs in it.
+-- Returns the pane, its session (what it publishes, for showing; nil while
+-- it is starting) and `sure`: true when the engine was seen in front of it
+-- at this very call. `now`: look at the processes now (before anything is
+-- sent); otherwise a display seen a moment ago is taken as running.
+-- nil when the tab has none. A display whose engine is gone is forgotten
+-- here: the next question starts a new one.
+local function display_of(pane, now)
   local tab = pane:tab()
   if not tab then
     return nil
   end
-  local by_id = {}
-  local list = {}
-  for _, p in ipairs(tab:panes()) do
-    local id = p:pane_id()
-    by_id[id] = p
-    list[#list + 1] = { pane_id = id, user_vars = p:get_user_vars() }
-  end
-  local id = core.find_display_pane(list, global('display')['t' .. tostring(tab_key(tab))])
-  if id == nil then
+  local tab_id = tab_key(tab)
+  local id = global('display')['t' .. tostring(tab_id)]
+  if type(id) ~= 'number' then
     return nil
   end
-  return by_id[id], pane_session(by_id[id])
+  local display
+  for _, p in ipairs(tab:panes()) do
+    if p:pane_id() == id then
+      display = p
+    end
+  end
+  if not display then
+    forget_display(tab_id, id, false)
+    return nil
+  end
+  local dkey = 'd' .. tostring(id)
+  local seen = global('display_seen')
+  local sure = false
+  if now or type(seen[dkey]) ~= 'number' or os.time() - seen[dkey] >= SEEN_SECONDS then
+    local runs = display_runs(display)
+    if runs == false then
+      forget_display(tab_id, id, true)
+      return nil
+    end
+    if runs == true then
+      seen[dkey] = os.time()
+      sure = true
+    end
+  end
+  return display, core.session_from_vars(display:get_user_vars()), sure
+end
+
+-- Is this pane the display of its tab (the one the layer started)?
+local function is_display(pane)
+  local tab = pane:tab()
+  return tab ~= nil and global('display')['t' .. tostring(tab_key(tab))] == pane:pane_id()
+end
+
+-- What a pane that runs LLeMbas publishes of its session, for the bar: of
+-- the display, or of a pane whose program in front is the CLI itself. What
+-- any other pane says of a session is not looked at.
+local function own_session(pane)
+  local session = core.session_from_vars(pane:get_user_vars())
+  if session and (is_display(pane) or engine_in_front(pane)) then
+    return session
+  end
+  return nil
 end
 
 local sweep_status
@@ -757,9 +879,13 @@ local function wanted_mode()
 end
 
 -- Start the display to the right of `pane`. The focus stays where it was.
-local function start_display(pane, cli, context_path)
+-- The pane it runs in is remembered by its id, with the command started in
+-- it: that pane, while that command runs there, is the display of this tab
+-- and nothing else ever is.
+local function start_display(window, pane, cli, context_path)
   local tab = pane:tab()
   local id = tab and tab_key(tab) or 0
+  local tkey = 't' .. tostring(id)
   local seeds = global('choice')
   if type(seeds.seed) ~= 'number' then
     seeds.seed = os.time()
@@ -772,26 +898,55 @@ local function start_display(pane, cli, context_path)
     mode = wanted_mode(),
     -- the chat model chosen in the terminal; none: the engine's own choice
     model = M.value 'main_model',
-    new = fresh['t' .. tostring(id)] == true,
+    new = fresh[tkey] == true,
   })
-  fresh['t' .. tostring(id)] = false
+  fresh[tkey] = false
   sweep_status()
+  -- the pane of a display that ended, kept for its last sentence: closed now
+  local dead = global('display_dead')[tkey]
+  if type(dead) == 'number' and tab then
+    for _, p in ipairs(tab:panes()) do
+      if p:pane_id() == dead and dead ~= pane:pane_id() then
+        window:perform_action(act.CloseCurrentPane { confirm = false }, p)
+      end
+    end
+  end
+  global('display_dead')[tkey] = nil
+  local started = is_windows() and args or core.held(args)
   local display = pane:split {
     direction = 'Right',
     size = core.setting_value('display_width', M.value 'display_width') or opts.display.width,
-    args = is_windows() and args or core.held(args),
+    args = started,
     cwd = pane_cwd(pane),
   }
   if display then
-    global('display')['t' .. tostring(id)] = display:pane_id()
+    local dkey = 'd' .. tostring(display:pane_id())
+    global('display')[tkey] = display:pane_id()
+    global('display_args')[dkey] = core.join_args(started)
+    global('display_cli')[dkey] = cli
+    global('display_real')[dkey] = real_path(cli) or ''
+    global('display_started')[dkey] = os.time()
     -- whose display it is: where a word about it is shown
-    global('display_for')['d' .. tostring(display:pane_id())] = pane:pane_id()
+    global('display_for')[dkey] = pane:pane_id()
     -- the person goes on typing in their own pane
     pcall(function()
       pane:activate()
     end)
   end
   return display
+end
+
+-- THE one place anything is written to a display: a question, the path of a
+-- context file, an answer, a model or a mode. `sure` is display_of's third
+-- result of a call made with `now`: the engine was seen in front of that
+-- pane a moment ago. Without it nothing is written, and that is said.
+local function write_display(window, pane, display, sure, bytes)
+  if not (display and sure == true and type(bytes) == 'string') then
+    say(window, pane, core.messages.display_unsure)
+    return false
+  end
+  display:send_text(bytes)
+  return true
 end
 
 -- A question for a display that is still starting: it is sent when the pane
@@ -805,15 +960,18 @@ local function send_when_ready(pane, text)
   global('pending_text')[key] = text
 end
 
-local function send_question(pane, question, context_path)
-  pane:send_text(core.ask_bytes(question, context_path))
-end
-
-local function deliver_pending(pane)
+-- The display said that it is idle: the question that waited for it is sent.
+-- `pane` is the pane that said so, which counts only when it is the display
+-- the layer started and the engine is seen in front of it now.
+local function deliver_pending(window, pane)
   local key = pane_key(pane:pane_id())
   local texts = global('pending_text')
   local text = texts[key]
   if type(text) ~= 'string' or text == '' then
+    return
+  end
+  local display, _, sure = display_of(pane, true)
+  if not display or display:pane_id() ~= pane:pane_id() or not sure then
     return
   end
   texts[key] = ''
@@ -821,7 +979,7 @@ local function deliver_pending(pane)
   if type(at) ~= 'number' or os.time() - at > PENDING_SECONDS then
     return
   end
-  send_question(pane, text)
+  write_display(window, pane, display, sure, core.ask_bytes(text))
 end
 
 ----------------------------------------------------------------------------
@@ -988,10 +1146,11 @@ local function ask(window, pane, line, explicit_screen)
     return
   end
 
-  -- Asked from inside a pane that runs LLeMbas itself (the CLI opened whole,
-  -- or the display): it is simply typed there.
-  if pane_session(pane) then
-    send_question(pane, question)
+  -- A pane in which the CLI itself runs (opened whole, in a tab) has its own
+  -- line for questions. Nothing is written into it from here: by the
+  -- process in front of it, never by what the pane says of itself.
+  if not is_display(pane) and engine_in_front(pane) then
+    say(window, pane, core.messages.cli_pane)
     return
   end
 
@@ -999,7 +1158,7 @@ local function ask(window, pane, line, explicit_screen)
     return
   end
 
-  local display, session = display_of(pane)
+  local display, session, sure = display_of(pane, true)
   if session and session.state == 'asking' and session.ask and session.ask.kind == 'placed' then
     -- the turn waits for what they do with the command at their prompt
     say(window, pane, core.messages.placed_first)
@@ -1014,18 +1173,23 @@ local function ask(window, pane, line, explicit_screen)
     return
   end
 
+  -- asked from the display's own pane: the question alone, nothing of it is read
+  local from_display = display ~= nil and display:pane_id() == pane:pane_id()
+
   local path
-  local ctx, why = M.gather_context(pane, explicit_screen)
-  if ctx then
-    local err
-    path, err = write_context(ctx)
-    if not path then
-      tell(window, pane, string.format(core.messages.write_failed, core.one_line(err or '', 120)))
+  if not from_display then
+    local ctx, why = M.gather_context(pane, explicit_screen)
+    if ctx then
+      local err
+      path, err = write_context(ctx)
+      if not path then
+        tell(window, pane, string.format(core.messages.write_failed, core.one_line(err or '', 120)))
+      end
+    elseif why == 'private' then
+      tell(window, pane, core.messages.private)
+    elseif why == 'password' then
+      tell(window, pane, core.messages.password)
     end
-  elseif why == 'private' then
-    tell(window, pane, core.messages.private)
-  elseif why == 'password' then
-    tell(window, pane, core.messages.password)
   end
 
   if display then
@@ -1033,17 +1197,24 @@ local function ask(window, pane, line, explicit_screen)
     window:perform_action(act.SetPaneZoomState(false), pane)
     if session then
       -- idle: a new turn. In a turn: words added to it, as the display takes them.
-      send_question(display, question, path)
+      if not write_display(window, pane, display, sure, core.ask_bytes(question, path)) and path then
+        os.remove(path)
+      end
     else
       -- still starting: only the newest question waits for it
       send_when_ready(display, question)
+      if path then
+        os.remove(path)
+      end
     end
     return
   end
 
-  local new_display = start_display(pane, cli, path)
+  local new_display = start_display(window, pane, cli, path)
   if new_display then
     send_when_ready(new_display, question)
+  elseif path then
+    os.remove(path)
   end
 end
 
@@ -1076,6 +1247,10 @@ end
 local function ask_key(event, description, screen)
   return function(window, pane)
     if not ai_on(window, pane) then
+      return
+    end
+    if not is_display(pane) and engine_in_front(pane) then
+      say(window, pane, core.messages.cli_pane)
       return
     end
     local n = native()
@@ -1124,12 +1299,12 @@ end
 ----------------------------------------------------------------------------
 -- The display, from the person's own pane
 
--- The display and its session when one runs in this tab; nil after a word
--- to the person when none does.
+-- The display and its session when one runs in this tab, looked at now
+-- (what follows writes to it); nil after a word to the person when none does.
 local function need_display(window, pane)
-  local display, session = display_of(pane)
+  local display, session, sure = display_of(pane, true)
   if display and session then
-    return display, session
+    return display, session, sure
   end
   say(window, pane, core.messages.no_display)
   return nil
@@ -1140,7 +1315,7 @@ local function answer(which)
     if not ai_on(window, pane) then
       return
     end
-    local display, session = need_display(window, pane)
+    local display, session, sure = need_display(window, pane)
     if not display then
       return
     end
@@ -1153,7 +1328,7 @@ local function answer(which)
       say(window, pane, core.messages.nothing_waits)
       return
     end
-    display:send_text(core.DISPLAY_KEYS[which])
+    write_display(window, pane, display, sure, core.DISPLAY_KEYS[which])
   end
 end
 
@@ -1161,9 +1336,9 @@ local function stop(window, pane)
   if not ai_on(window, pane) then
     return
   end
-  local display = need_display(window, pane)
+  local display, _, sure = need_display(window, pane)
   if display then
-    display:send_text(core.DISPLAY_KEYS.stop)
+    write_display(window, pane, display, sure, core.DISPLAY_KEYS.stop)
   end
 end
 
@@ -1171,13 +1346,13 @@ local function new_conversation(window, pane)
   if not ai_on(window, pane) then
     return
   end
-  local display, session = display_of(pane)
+  local display, session, sure = display_of(pane, true)
   if display and session then
     if session.state ~= 'idle' then
       say(window, pane, core.messages.busy)
       return
     end
-    display:send_text(core.display_line 'new')
+    write_display(window, pane, display, sure, core.display_line 'new')
     return
   end
   local tab = pane:tab()
@@ -1210,7 +1385,7 @@ local function toggle_display(window, pane)
     return
   end
   if cli_has_display(window, pane, cli) then
-    start_display(pane, cli, nil)
+    start_display(window, pane, cli, nil)
   end
 end
 
@@ -1263,10 +1438,10 @@ local function model_picked(which, level)
       terminal_models(cli, true)
     end
     if which == 'main' then
-      local display, session = display_of(pane)
+      local display, session, sure = display_of(pane, true)
       if display and session then
         if session.state == 'idle' then
-          display:send_text(core.display_line('model', id))
+          write_display(window, pane, display, sure, core.display_line('model', id))
         else
           say(window, pane, core.messages.busy)
           return
@@ -1323,9 +1498,9 @@ local function mode_picked(level)
       return
     end
     local kept = remember(pane, 'mode', id, level)
-    local display, session = display_of(pane)
+    local display, session, sure = display_of(pane, true)
     if display and session then
-      display:send_text(core.display_line('mode', id))
+      write_display(window, pane, display, sure, core.display_line('mode', id))
     end
     global('ask_mode')[pane_key(pane:pane_id())] = id
     if refresh_ask(window, pane, { mode = id }) then
@@ -1766,7 +1941,7 @@ local function update_status(window, pane)
   end
   local shown = global('bar')
   local key = 'w' .. tostring(window:window_id())
-  local session = pane_session(pane)
+  local session = own_session(pane)
   if not session then
     local _, of_display = display_of(pane)
     session = of_display
@@ -1788,7 +1963,26 @@ local function format_tab_title(tab, _, _, config, _, max_width)
     show_index = config.show_tab_index_in_tab_bar
     zero_based = config.tab_and_split_indices_are_zero_based
   end)
-  return core.tab_title(tab, { max_width = max_width, show_index = show_index, zero_based = zero_based })
+  -- a pane counts as waiting for the person only when it is a display the
+  -- layer started, or the CLI itself is the program in front of it
+  local cli, real
+  local function trusted(p)
+    if global('display_args')['d' .. tostring(p.pane_id)] ~= nil then
+      return true
+    end
+    if cli == nil then
+      cli = M.find_cli() or false
+      real = cli and real_path(cli) or nil
+    end
+    local ok, name = pcall(function()
+      return p.foreground_process_name
+    end)
+    return cli ~= false and ok and core.is_engine(name, cli, real)
+  end
+  return core.tab_title(
+    tab,
+    { max_width = max_width, show_index = show_index, zero_based = zero_based, trusted = trusted }
+  )
 end
 
 ----------------------------------------------------------------------------
@@ -2008,15 +2202,18 @@ local function register_events()
 
   wezterm.on('user-var-changed', function(window, pane, name, value)
     if name == 'lembas_state' or name == 'lembas_ask' then
+      -- Any program can set these in any pane. They count only from the pane
+      -- the layer started as the display of its tab; from any other pane
+      -- they are not looked at, and nothing follows from them.
+      if not is_display(pane) then
+        return
+      end
       if name == 'lembas_state' and value == 'idle' then
-        deliver_pending(pane)
+        deliver_pending(window, pane)
       end
       -- The display asks, or no longer does: said where the person is, with
       -- the keys that answer, for as long as it waits.
-      local session = pane_session(pane)
-      if session and session.display then
-        sync_hint(window, pane)
-      end
+      sync_hint(window, pane)
     elseif name == core.STATUS_VAR then
       status_changed(window, pane, value)
     elseif name == core.IDE_VAR then

@@ -120,6 +120,10 @@ function F.native()
   function n.data_dir()
     return n.dir or ''
   end
+  -- a path with its links followed (a test sets n.real[path])
+  function n.real_path(path)
+    return n.real and n.real[path] or path
+  end
   function n.last(name)
     for i = #n.calls, 1, -1 do
       if n.calls[i][1] == name then
@@ -177,7 +181,18 @@ function F.pane(spec)
     return spec.cwd
   end
   function p:get_foreground_process_name()
+    if self.program ~= nil then
+      return self.program or nil
+    end
     return spec.program
+  end
+  -- What the terminal says of the process in front of the pane. A test sets
+  -- p.process: a table, or false for "it cannot say".
+  function p:get_foreground_process_info()
+    if self.process ~= nil then
+      return self.process or nil
+    end
+    return spec.process
   end
   function p:get_domain_name()
     return spec.domain or 'local'
@@ -196,7 +211,22 @@ function F.pane(spec)
   end
   function p:split(args)
     self.splits[#self.splits + 1] = args
-    local new = F.pane { id = (spec.next_id or 100) + #self.splits }
+    -- the command the layer started runs in the new pane: the shell that
+    -- holds it, with the engine under it (or the engine itself)
+    local words = {}
+    for i, a in ipairs(args.args or {}) do
+      words[i] = a
+    end
+    local process = { pid = 4000, executable = words[1], argv = words, children = {} }
+    if words[1] == '/bin/sh' then
+      process.executable = '/usr/bin/dash'
+      local engine = {}
+      for i = 5, #words do
+        engine[#engine + 1] = words[i]
+      end
+      process.children = { [4001] = { pid = 4001, executable = engine[1], argv = engine, children = {} } }
+    end
+    local new = F.pane { id = (spec.next_id or 100) + #self.splits, process = process }
     self.last_split = new
     if spec.tab then
       table.insert(spec.tab.list, new)

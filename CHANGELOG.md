@@ -68,6 +68,22 @@ What is carried over, once, at the first start of the renamed terminal:
 - Not carried over: recently used palette entries and emoji. The old package's
   `/etc/profile.d/llembas-tty.sh` stays until `sudo apt purge llembas-tty`, and does nothing.
 
+### Security
+
+- **Output in a pane could make the terminal type your question into a shell, with Enter.**
+  The terminal took a pane for "the display" (or for a pane running LLeMbas) by variables
+  that any program printing to a pane can set, and that stay set after LLeMbas was killed.
+  A file shown on screen, a line of a log or a remote host could so have your next question
+  — and the name of the file holding what your pane showed — written into a shell and
+  entered there, or into a session on another machine. **Now the terminal trusts only what
+  it started**: the display is the pane it opened itself, remembered by its id, and it is
+  written to only while the LLeMbas CLI the terminal started is still the program in front
+  of it, checked each time. What a pane says of itself is shown at most, never obeyed; from
+  a pane that is not the display it is not even shown. The CLI's own interface in a tab is
+  never written to by the ask line. A display whose engine ended is forgotten: the next
+  question opens a new one and closes the old pane, and the shell that keeps a failed
+  display's last sentence on screen no longer reads from the pane.
+
 ### Added
 
 - **`Ctrl+Tab` on the ask line switches the mode**, manual ↔ auto. What stands before your
