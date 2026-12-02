@@ -66,7 +66,8 @@ M.COLORS = {
   ghost = 8, -- a suggestion after the cursor
   notice = 3, -- a word from the terminal at the cursor's row
   command = 2, -- a command that exists
-  unknown = 1, -- a command that does not
+  unknown = false, -- a command that is not found: left alone (the terminal does not
+  -- know the shell's aliases and functions); give it a colour to mark such words
   option = false, -- false: left as the shell drew it
   string = 3,
   variable = 6,
@@ -133,7 +134,10 @@ function M.defaults()
     -- Drawn by the terminal on the shell's input line (needs the shell integration):
     suggestions = true, -- the rest of the line from your own command history, dimmed
     highlight = true, -- the command line in colours
-    autocomplete = false, -- AI: the rest of the line from LLeMbas, when history has none
+    -- AI: the rest of the line from LLeMbas, when the history has none. true: drawn by the
+    -- terminal like every suggestion. 'shell': by the shell integration instead (zsh draws
+    -- it itself, bash completes on Ctrl+X Ctrl+A), as before the terminal drew its own.
+    autocomplete = false,
     -- The terminal's own history of commands it saw run, for the suggestions.
     history = {
       enabled = true,
@@ -406,6 +410,8 @@ local function merge_into(base, over, path, warnings)
       warnings[#warnings + 1] = where .. ': not an option of the LLeMbas layer'
     elseif path == 'colors.' then
       -- checked as a whole afterwards (M.options)
+      base[k] = v
+    elseif path == '' and k == 'autocomplete' and v == 'shell' then
       base[k] = v
     elseif path == 'keys.' then
       -- a key: false turns it off, a table { key =, mods = } sets it
@@ -1151,8 +1157,25 @@ function M.display_line(name, arg)
   return nil
 end
 
--- One key each: allow once, allow always, deny; and what stops a turn.
-M.DISPLAY_KEYS = { approve = 'y', always = 'a', deny = 'n', stop = '\3' }
+-- What answers an approval and what stops a turn, each a line of its own:
+-- unambiguous, where a single key counts only while something is asked.
+M.DISPLAY_KEYS = { approve = '/approve\r', always = '/always\r', deny = '/deny\r', stop = '/stop\r' }
+
+-- The display ends at once when it cannot start (not logged in, one runs for
+-- this window already), and a pane that closes at once says nothing. So on
+-- systems with a shell it is started through this, which keeps the pane with
+-- the display's own sentence until Enter. The command's words are handed over
+-- as arguments, never as text of the script.
+M.DISPLAY_HOLD = '"$@"; s=$?; [ "$s" -eq 0 ] && exit 0; '
+  .. [[printf '\n[LLeMbas ended (status %s). Press Enter to close this pane.] ' "$s"; read -r _]]
+
+function M.held(args)
+  local out = { '/bin/sh', '-c', M.DISPLAY_HOLD, 'llembas-display' }
+  for _, a in ipairs(args) do
+    out[#out + 1] = a
+  end
+  return out
+end
 
 -- THE commands of the terminal's two models, in one place.
 function M.models_args(cli)
@@ -1342,6 +1365,22 @@ function M.status_dir(getenv, home)
     return home .. '/.local/state/llembas-tty'
   end
   return nil
+end
+
+-- The status directory of one run of the terminal: two terminals number
+-- their panes alike, so each keeps its records apart.
+function M.status_dir_of(base, pid)
+  if type(base) ~= 'string' or type(pid) ~= 'number' then
+    return base
+  end
+  return string.format('%s/status-%d', base, pid)
+end
+
+-- The process id in the name of such a directory; nil for any other name.
+function M.status_dir_pid(path)
+  local base = path:match('([^/\\]+)$') or path
+  local pid = base:match('^status%-(%d+)$')
+  return pid and tonumber(pid) or nil
 end
 
 function M.status_file_name(pane_id)

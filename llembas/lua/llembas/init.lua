@@ -369,11 +369,57 @@ local function display_of(pane)
   return by_id[id], pane_session(by_id[id])
 end
 
+local sweep_status
+
 local function is_local(pane)
   local ok, name = pcall(function()
     return pane:get_domain_name()
   end)
   return not ok or name == 'local'
+end
+
+-- Where the panes' status records of this run of the terminal are.
+local function status_dir()
+  local explicit = os.getenv 'LLEMBAS_TTY_STATUS_DIR'
+  if type(explicit) == 'string' and explicit:sub(1, 1) == '/' then
+    return explicit
+  end
+  local base = core.status_dir(os.getenv, wezterm.home_dir)
+  local pid
+  pcall(function()
+    pid = wezterm.procinfo.pid()
+  end)
+  return core.status_dir_of(base, pid)
+end
+
+-- Records of terminals that are gone: their directories are removed (the
+-- records in them, then the directory), when a display is about to start.
+sweep_status = function()
+  local base = core.status_dir(os.getenv, wezterm.home_dir)
+  if not base or is_windows() then
+    return
+  end
+  local ok, entries = pcall(wezterm.read_dir, base)
+  if not ok or type(entries) ~= 'table' then
+    return
+  end
+  for _, dir in ipairs(entries) do
+    local pid = core.status_dir_pid(dir)
+    if pid then
+      local alive = io.open(string.format('/proc/%d/stat', pid), 'r')
+      if alive then
+        alive:close()
+      elseif io.open('/proc/self/stat', 'r') then
+        local ok2, files = pcall(wezterm.read_dir, dir)
+        for _, f in ipairs(ok2 and type(files) == 'table' and files or {}) do
+          if (f:match('([^/]+)$') or ''):match('^pane%-%d+%.status') then
+            os.remove(f)
+          end
+        end
+        os.remove(dir)
+      end
+    end
+  end
 end
 
 -- The mode a display is started in: what the person last chose, else the option.
@@ -402,10 +448,11 @@ local function start_display(pane, cli, context_path)
     new = fresh['t' .. tostring(id)] == true,
   })
   fresh['t' .. tostring(id)] = false
+  sweep_status()
   local display = pane:split {
     direction = 'Right',
     size = opts.display.width,
-    args = args,
+    args = is_windows() and args or core.held(args),
     cwd = pane_cwd(pane),
   }
   if display then
@@ -981,7 +1028,7 @@ end
 -- write it itself (a shell on another machine). Only with AI on: its one
 -- reader is LLeMbas.
 local function store_status(pane, rec)
-  local dir = core.status_dir(os.getenv, wezterm.home_dir)
+  local dir = status_dir()
   if not dir then
     return
   end
@@ -995,10 +1042,15 @@ local function store_status(pane, rec)
     end
   end
   local tmp = path .. '.tty'
-  if write_private(tmp, core.status_text(rec)) then
-    if not os.rename(tmp, path) then
-      os.remove(tmp)
-    end
+  local text = core.status_text(rec)
+  local written = write_private(tmp, text)
+  if not written and not is_windows() then
+    -- no shell of this machine has made the directory yet
+    wezterm.run_child_process { 'mkdir', '-p', '-m', '700', dir }
+    written = write_private(tmp, text)
+  end
+  if written and not os.rename(tmp, path) then
+    os.remove(tmp)
   end
 end
 
@@ -1201,13 +1253,24 @@ function M.apply(config, options)
   end
   config.keys = keys
 
-  if opts.autocomplete and opts.ai then
+  if opts.autocomplete == 'shell' and opts.ai then
     -- The shipped shell integration completes the prompt only when it sees this.
     local env = config.set_environment_variables or {}
     env.LLEMBAS_TTY_AUTOCOMPLETE = '1'
     local cli = M.find_cli()
     if cli then
       env.LLEMBAS_TTY_CLI = cli
+    end
+    config.set_environment_variables = env
+  end
+
+  -- Every pane is told where the status records of this terminal are, so that
+  -- the shell integration and LLeMbas agree on it.
+  local dir = status_dir()
+  if dir then
+    local env = config.set_environment_variables or {}
+    if env.LLEMBAS_TTY_STATUS_DIR == nil then
+      env.LLEMBAS_TTY_STATUS_DIR = dir
     end
     config.set_environment_variables = env
   end

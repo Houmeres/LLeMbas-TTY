@@ -1,7 +1,17 @@
 //! LLeMbas TTY: what the layer said is on, and what outlives one pane.
 
+use llembas_line::history::{self, Entry, History};
+use mux::pane::PaneId;
 use parking_lot::Mutex;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use termwiz::color::ColorAttribute;
+use wezterm_term::StableRowIndex;
+
+/// How long a word from the terminal stays at the cursor's row.
+pub const NOTICE_TIME: Duration = Duration::from_secs(4);
 
 /// A colour of the layer's options: `None` leaves a cell as it was.
 pub type Color = Option<ColorAttribute>;
@@ -33,7 +43,7 @@ impl Default for Colors {
             ghost: palette(8),
             notice: palette(3),
             command: palette(2),
-            unknown: palette(1),
+            unknown: None,
             option: None,
             string: palette(3),
             variable: palette(6),
@@ -58,10 +68,37 @@ pub struct Options {
     pub colors: Colors,
 }
 
+/// The terminal's own history of commands, once it was needed.
+struct Commands {
+    history: History,
+    max: usize,
+}
+
 lazy_static::lazy_static! {
     static ref OPTIONS: Mutex<Options> = Mutex::new(Options::default());
     /// Earlier questions of the ask line, for this run of the terminal only.
     static ref QUESTIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    /// Panes the person marked private: nothing of them is remembered or sent.
+    static ref PRIVATE: Mutex<HashSet<PaneId>> = Mutex::new(HashSet::new());
+    /// A word for the person at the cursor's row of a pane, and until when.
+    static ref NOTICES: Mutex<HashMap<PaneId, (String, Instant)>> = Mutex::new(HashMap::new());
+    static ref COMMANDS: Mutex<Option<Commands>> = Mutex::new(None);
+    /// Where the command last remembered for a pane stood on its screen.
+    static ref REMEMBERED: Mutex<HashMap<PaneId, (StableRowIndex, usize)>> =
+        Mutex::new(HashMap::new());
+}
+
+/// Goes up whenever something changed that what is drawn depends on and the
+/// pane's own content does not show: an option, a notice, the history, an
+/// answer that arrived.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Relaxed)
+}
+
+pub fn changed() {
+    GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
 pub fn options() -> Options {
@@ -70,6 +107,7 @@ pub fn options() -> Options {
 
 pub fn set_options(options: Options) {
     *OPTIONS.lock() = options;
+    changed();
 }
 
 pub fn questions() -> Vec<String> {
@@ -78,4 +116,123 @@ pub fn questions() -> Vec<String> {
 
 pub fn remember_question(line: &str) {
     llembas_line::editor::remember(&mut QUESTIONS.lock(), line);
+}
+
+pub fn set_private(pane_id: PaneId, on: bool) {
+    let mut private = PRIVATE.lock();
+    if on {
+        private.insert(pane_id);
+    } else {
+        private.remove(&pane_id);
+    }
+    drop(private);
+    changed();
+}
+
+pub fn is_private(pane_id: PaneId) -> bool {
+    PRIVATE.lock().contains(&pane_id)
+}
+
+pub fn set_notice(pane_id: PaneId, text: String) {
+    NOTICES
+        .lock()
+        .insert(pane_id, (text, Instant::now() + NOTICE_TIME));
+    changed();
+}
+
+/// The word for a pane, while its time lasts.
+pub fn notice(pane_id: PaneId) -> Option<String> {
+    let mut notices = NOTICES.lock();
+    let live = match notices.get(&pane_id) {
+        Some((text, until)) if Instant::now() < *until => Some(text.clone()),
+        Some(_) => None,
+        None => return None,
+    };
+    if live.is_none() {
+        notices.remove(&pane_id);
+    }
+    live
+}
+
+/// The file of the terminal's own command history: in its own data
+/// directory, the person's alone.
+pub fn history_path() -> PathBuf {
+    config::DATA_DIR.join("command-history")
+}
+
+/// Run `f` on the history, reading the file the first time and whenever the
+/// size it is kept at changed.
+fn with_commands<R>(f: impl FnOnce(&mut History) -> R) -> R {
+    let max = OPTIONS.lock().history_max;
+    let mut commands = COMMANDS.lock();
+    let stale = match commands.as_ref() {
+        Some(c) => c.max != max,
+        None => true,
+    };
+    if stale {
+        let history = match history::load(&history_path(), max) {
+            Ok(history) => history,
+            Err(err) => {
+                log::warn!("LLeMbas: the command history could not be read: {:#}", err);
+                History::new(max)
+            }
+        };
+        *commands = Some(Commands { history, max });
+    }
+    match commands.as_mut() {
+        Some(c) => f(&mut c.history),
+        None => f(&mut History::new(0)),
+    }
+}
+
+/// The rest of the newest command that starts with what is typed.
+pub fn history_suggest(typed: &str) -> Option<String> {
+    with_commands(|history| history.suggest(typed).map(|rest| rest.to_string()))
+}
+
+/// Remember a command that ran, in memory and in the file.
+pub fn history_add(entry: Entry) {
+    let kept = with_commands(|history| {
+        if history.add(entry.clone()) {
+            history.entries().last().cloned()
+        } else {
+            None
+        }
+    });
+    if let Some(kept) = kept {
+        if let Err(err) = history::append(&history_path(), &kept) {
+            log::warn!(
+                "LLeMbas: the command history could not be written: {:#}",
+                err
+            );
+        }
+        changed();
+    }
+}
+
+/// Forget every command: in memory, and the file.
+pub fn history_clear() {
+    with_commands(|history| history.clear());
+    if let Err(err) = history::remove(&history_path()) {
+        log::warn!(
+            "LLeMbas: the command history could not be removed: {:#}",
+            err
+        );
+    }
+    changed();
+}
+
+/// Is this the first time the command at this place of the pane's screen is
+/// remembered? (The shell says once that a command ended; this guards against
+/// taking the command before it a second time.)
+pub fn first_time(pane_id: PaneId, row: StableRowIndex, col: usize) -> bool {
+    let mut remembered = REMEMBERED.lock();
+    if remembered.get(&pane_id) == Some(&(row, col)) {
+        return false;
+    }
+    if remembered.len() > 512 {
+        remembered.clear();
+    }
+    remembered.insert(pane_id, (row, col));
+    true
 }

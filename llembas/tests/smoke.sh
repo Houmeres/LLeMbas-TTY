@@ -102,6 +102,36 @@ return config
 LUA
     own="$(clean "$TTY" show-keys --lua 2>"$work/keys-err.txt")"
     expect "a person's own file in our directory is read, and require 'llembas' works there" "$own" "F9"
+    # The terminal's own drawing part is there for the layer (wezterm.llembas), takes what the
+    # layer tells it, and the layer applied over it still binds its keys.
+    cat > "$work/cfg/llembas-tty/llembas-tty.lua" <<'LUA'
+local wezterm = require 'wezterm'
+local config = wezterm.config_builder()
+local n = wezterm.llembas
+local out = { 'module=' .. type(n) }
+if type(n) == 'table' then
+  for _, name in ipairs { 'ask_line', 'configure', 'notice', 'set_private', 'command_ended', 'clear_history' } do
+    out[#out + 1] = name .. '=' .. type(n[name])
+  end
+  local ok, err = pcall(n.configure, {
+    suggestions = true, highlight = true, ai_complete = false, cli = '', history = true, history_max = 10,
+    colors = { ghost = 8, command = '#00ff00', unknown = false },
+  })
+  out[#out + 1] = 'configure=' .. tostring(ok) .. (ok and '' or (' ' .. tostring(err)))
+  local ok2 = pcall(n.set_private, 3, true)
+  out[#out + 1] = 'set_private=' .. tostring(ok2)
+end
+require('llembas').apply(config, { autocomplete = true })
+local f = io.open(wezterm.home_dir .. '/native.txt', 'w')
+f:write(table.concat(out, ' '))
+f:close()
+return config
+LUA
+    native_keys="$(clean "$TTY" show-keys --lua 2>"$work/keys-err.txt")"
+    native="$(cat "$work/home/native.txt" 2>/dev/null)"
+    expect "wezterm.llembas is there, with every function the layer uses" "$native" '^module=table ask_line=function configure=function notice=function set_private=function command_ended=function clear_history=function configure=true set_private=true$'
+    expect "the layer applies over it" "$native_keys" "llembas-ask"
+    if [ -e "$work/home/.local/share/llembas-tty/command-history" ]; then bad "a command history was written though no command ran"; else ok "no command history is written before a command ran"; fi
   else
     bad "show-keys did not run: $(head -5 "$work/keys-err.txt")"
   fi

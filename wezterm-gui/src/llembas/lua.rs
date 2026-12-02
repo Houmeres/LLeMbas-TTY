@@ -9,7 +9,9 @@ use crate::scripting::guiwin::GuiWin;
 use crate::termwindow::TermWindowNotif;
 use config::lua::get_or_create_sub_module;
 use mlua::{Lua, Table, UserDataRef, Value};
+use mux::{Mux, MuxNotification};
 use mux_lua::MuxPane;
+use std::time::Duration;
 use termwiz::color::ColorAttribute;
 use window::WindowOps;
 
@@ -104,6 +106,68 @@ pub fn register(lua: &Lua) -> anyhow::Result<()> {
                 Ok(true)
             },
         )?,
+    )?;
+
+    // notice(pane, text): a word for the person at the cursor's row of the
+    // pane, for a moment. It takes no key and nothing has to be dismissed.
+    module.set(
+        "notice",
+        lua.create_function(|_, (pane, text): (UserDataRef<MuxPane>, String)| {
+            let pane_id = pane.0;
+            let text: String = text.chars().filter(|c| !c.is_control()).take(200).collect();
+            state::set_notice(pane_id, text);
+            Mux::notify_from_any_thread(MuxNotification::PaneOutput(pane_id));
+            // and the pane is drawn again when its time is over
+            promise::spawn::spawn(async move {
+                smol::Timer::after(state::NOTICE_TIME + Duration::from_millis(50)).await;
+                state::changed();
+                Mux::notify_from_any_thread(MuxNotification::PaneOutput(pane_id));
+            })
+            .detach();
+            Ok(true)
+        })?,
+    )?;
+
+    // set_private(pane id, on): a private pane's commands are not remembered
+    // and nothing of it is sent to LLeMbas for a completion.
+    module.set(
+        "set_private",
+        lua.create_function(|_, (pane_id, on): (usize, bool)| {
+            state::set_private(pane_id, on);
+            Ok(())
+        })?,
+    )?;
+
+    // command_ended(pane, exit status or -1, directory): the shell said that a
+    // command ended in this pane. The terminal remembers it for its suggestions.
+    module.set(
+        "command_ended",
+        lua.create_function(
+            |_, (pane, exit, cwd): (UserDataRef<MuxPane>, i64, Option<String>)| {
+                let exit = if (0..=255).contains(&exit) {
+                    exit as i32
+                } else {
+                    llembas_line::history::NO_EXIT
+                };
+                let cwd: String = cwd
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(1024)
+                    .collect();
+                super::record::command_ended(pane.0, exit, cwd);
+                Ok(())
+            },
+        )?,
+    )?;
+
+    // clear_history(): forget every command the terminal remembered.
+    module.set(
+        "clear_history",
+        lua.create_function(|_, _: ()| {
+            state::history_clear();
+            Ok(())
+        })?,
     )?;
 
     Ok(())

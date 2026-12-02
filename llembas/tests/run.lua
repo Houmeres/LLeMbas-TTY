@@ -158,6 +158,7 @@ test('options: defaults', function()
   eq(o.context.alt_screen, false, 'alt screen')
   eq(o.colors.ghost, 8, 'a colour of the scheme, not one of ours')
   eq(o.colors.option, false, 'options are left as the shell drew them')
+  eq(o.colors.unknown, false, 'and so is a command the terminal does not find')
 end)
 
 test('options: merge, turn off, clamp', function()
@@ -552,8 +553,12 @@ test('the display: its command, its lines and keys', function()
   eq(core.display_line('mode', 'edit'), nil, 'no edit mode')
   eq(core.display_line 'new', '/new\r', 'new')
   eq(core.display_line 'quit', nil, 'nothing else')
-  eq(core.DISPLAY_KEYS.approve .. core.DISPLAY_KEYS.always .. core.DISPLAY_KEYS.deny, 'yan', 'one key each')
-  eq(core.DISPLAY_KEYS.stop, '\3', 'Ctrl+C stops the turn')
+  eq(core.DISPLAY_KEYS.approve .. core.DISPLAY_KEYS.always .. core.DISPLAY_KEYS.deny, '/approve\r/always\r/deny\r', 'a line each')
+  eq(core.DISPLAY_KEYS.stop, '/stop\r', 'what stops the turn')
+  local held = core.held { 'lembas', 'terminal', '; rm -rf /' }
+  eq(held[1] .. ' ' .. held[2], '/bin/sh -c', 'through a shell that holds the pane')
+  eq(held[7], '; rm -rf /', 'the words as arguments, never as text of the script')
+  eq(#held, 7, 'all of them')
   eq(core.is_model_ref 'provider/model-1.5:latest@x', true, 'a ref')
   eq(core.is_model_ref(string.rep('a', 200)), false, 'too long')
   eq(core.is_model_ref 'a b', false, 'two words')
@@ -634,6 +639,11 @@ test('status records', function()
   eq(core.status_dir(env {}, '/h'), '/h/.local/state/llembas-tty', 'home')
   eq(core.status_dir(env {}, nil), nil, 'nowhere')
   eq(core.status_file_name(12), 'pane-12.status', 'the file')
+  eq(core.status_dir_of('/r/llembas-tty', 4242), '/r/llembas-tty/status-4242', 'of one run of the terminal')
+  eq(core.status_dir_of('/r/llembas-tty', nil), '/r/llembas-tty', 'when it does not know its own process')
+  eq(core.status_dir_pid '/r/llembas-tty/status-4242', 4242, 'whose it is')
+  eq(core.status_dir_pid '/r/llembas-tty/sock', nil, 'any other name is not one')
+  eq(core.status_dir_pid '/r/llembas-tty/status-x', nil, 'nor this')
 end)
 
 ----------------------------------------------------------------------------
@@ -722,6 +732,15 @@ local function context_files(dir)
   return list
 end
 
+-- The display's own command in a split: what follows the shell that holds the pane open.
+local function dargs(split)
+  local out = {}
+  for i = 5, #split.args do
+    out[#out + 1] = split.args[i]
+  end
+  return out
+end
+
 local function spawned(w, what)
   local n = 0
   for _, args in ipairs(w.spawned) do
@@ -758,7 +777,8 @@ test('apply: keys, events, and nothing else happens', function()
   eq(config.keys[3].action.args, 'llembas-cli', 'the CLI whole')
   eq(config.keys[4].action.args, 'llembas-ai', 'the switch')
   eq(#w.spawned, 0, 'no process started by applying')
-  eq(config.set_environment_variables, nil, 'no environment touched')
+  check(config.set_environment_variables.LLEMBAS_TTY_STATUS_DIR:sub(1, 1) == '/', 'every pane is told where the status records are')
+  eq(next(config.set_environment_variables, 'LLEMBAS_TTY_STATUS_DIR'), nil, 'and nothing else is put in its environment')
   for _, name in ipairs { 'update-status', 'format-tab-title', 'augment-command-palette', 'user-var-changed', 'llembas-ask', 'llembas-ai' } do
     check(w.handlers[name] ~= nil, 'handler for ' .. name)
   end
@@ -824,13 +844,18 @@ end)
 test('apply: autocomplete exports the switch for the shell integration', function()
   local dir = fresh_dir 'ac'
   with_cli(dir)
-  local _, w, config = layer({}, { autocomplete = true }, { set_environment_variables = { MINE = '1' } })
+  local _, w, config = layer({}, { autocomplete = 'shell' }, { set_environment_variables = { MINE = '1' } })
   eq(config.set_environment_variables.LLEMBAS_TTY_AUTOCOMPLETE, '1', 'switch')
   eq(config.set_environment_variables.LLEMBAS_TTY_CLI, dir .. '/bin/lembas', 'the CLI found')
   eq(config.set_environment_variables.MINE, '1', "the person's own stays")
   eq(#w.spawned, 0, 'still no process')
-  local _, _, config2 = layer({}, { autocomplete = true, ai = false })
-  eq(config2.set_environment_variables, nil, 'AI off: not exported')
+  local l2, _, config2 = layer({}, { autocomplete = 'shell', ai = false })
+  eq(config2.set_environment_variables.LLEMBAS_TTY_AUTOCOMPLETE, nil, 'AI off: not exported')
+  eq(l2.is_on 'autocomplete', false, "the shell's own is not the terminal's")
+  local _, _, config3 = layer({}, { autocomplete = true })
+  eq(config3.set_environment_variables.LLEMBAS_TTY_AUTOCOMPLETE, nil, 'drawn by the terminal: the shell integration stays out of it')
+  local _, w4 = layer({}, { autocomplete = 'zsh' })
+  check(#w4.logs == 1, 'anything else is a mistake, said')
 end)
 
 test('AI off: every key but the switch does nothing, and says so once', function()
@@ -862,7 +887,7 @@ test('AI off: every key but the switch does nothing, and says so once', function
   w.emit('llembas-ai', win, pane)
   eq(l.is_on 'ai', true, 'on')
   w.emit('llembas-approve', win, pane)
-  eq(display.sent[1][2], 'y', 'and the keys work')
+  eq(display.sent[1][2], '/approve\r', 'and the keys work')
   w.emit('llembas-ai', win, pane)
   eq(l.is_on 'ai', false, 'off again')
   w.emit('llembas-deny', win, pane)
@@ -973,15 +998,18 @@ test('ask: the display starts to the right, with a context file, and the focus s
   eq(s.direction, 'Right', 'to the right')
   eq(s.size, 0.33, 'a third')
   eq(s.cwd, '/home/u/proj', "in the pane's directory")
-  eq(s.args[1], dir .. '/bin/lembas', 'the CLI')
-  eq(s.args[2], 'terminal', 'as the display, never its own interface')
-  eq(s.args[3], '--window', 'the conversation of this tab')
-  check(s.args[4]:match('^t%d+%-4$') ~= nil, 'named by this run of the terminal and the tab: ' .. s.args[4])
-  eq(s.args[5] .. ' ' .. s.args[6], '--pane 7', "the person's pane")
-  eq(s.args[7], '--terminal-context', 'flag')
-  eq(s.args[8], files[1], 'file')
-  eq(s.args[9] .. ' ' .. s.args[10], '--mode manual', 'the mode')
-  eq(#s.args, 10, 'the question is not on the command line')
+  eq(s.args[1] .. ' ' .. s.args[2], '/bin/sh -c', 'held open when the display cannot start, to say why')
+  eq(s.args[3], core.DISPLAY_HOLD, 'by a script that is always the same')
+  local a = dargs(s)
+  eq(a[1], dir .. '/bin/lembas', 'the CLI')
+  eq(a[2], 'terminal', 'as the display, never its own interface')
+  eq(a[3], '--window', 'the conversation of this tab')
+  check(a[4]:match('^t%d+%-4$') ~= nil, 'named by this run of the terminal and the tab: ' .. a[4])
+  eq(a[5] .. ' ' .. a[6], '--pane 7', "the person's pane")
+  eq(a[7], '--terminal-context', 'flag')
+  eq(a[8], files[1], 'file')
+  eq(a[9] .. ' ' .. a[10], '--mode manual', 'the mode')
+  eq(#a, 10, 'the question is not on the command line')
   eq(pane.activated, 1, 'the focus goes back to the person\'s pane')
   local new = pane.last_split
   eq(#new.sent, 0, 'nothing sent before the display is ready')
@@ -1001,7 +1029,7 @@ test('ask: the display starts to the right, with a context file, and the focus s
   eq(#pane2.splits, 1, 'one display for the tab')
   w.emit('user-var-changed', win, pane2.last_split, 'lembas_state', 'idle')
   eq(pane2.last_split.sent[1][2], '\27[200~second\27[201~\r', 'the newest question is the one that waits')
-  check(pane2.splits[1].args[4] ~= s.args[4], 'another tab is another conversation')
+  check(dargs(pane2.splits[1])[4] ~= a[4], 'another tab is another conversation')
 end)
 
 test('ask: into the display the tab already has', function()
@@ -1118,8 +1146,9 @@ test('ask: a private pane gives nothing, and the question still goes', function(
   eq(pane.read_zones, nil, 'zones not read')
   eq(pane.read_screen, nil, 'screen not read')
   eq(#pane.splits, 1, 'the display still starts')
-  eq(table.concat(pane.splits[1].args, ' ', 2, 6), 'terminal --window ' .. pane.splits[1].args[4] .. ' --pane 4', 'with no context')
-  eq(pane.splits[1].args[7], '--mode', 'no context flag')
+  local pa = dargs(pane.splits[1])
+  eq(table.concat(pa, ' ', 2, 6), 'terminal --window ' .. pa[4] .. ' --pane 4', 'with no context')
+  eq(pa[7], '--mode', 'no context flag')
   eq(win.actions[#win.actions].action.action, 'InputSelector', 'and the person is told')
   w.emit('llembas-private', win, pane)
   eq(l.is_private(4), false, 'off again')
@@ -1237,7 +1266,7 @@ test('approve, deny, always, stop: sent to the display while the person stays in
   w.emit('llembas-approve', win, pane)
   w.emit('llembas-deny', win, pane)
   w.emit('llembas-always', win, pane)
-  eq(display.sent[1][2] .. display.sent[2][2] .. display.sent[3][2], 'yna', 'one key each')
+  eq(display.sent[1][2] .. display.sent[2][2] .. display.sent[3][2], '/approve\r/deny\r/always\r', 'a line each, each one write')
   eq(#pane.sent, 0, "nothing into the person's pane")
   eq(pane.activated, nil, 'and the focus is not moved')
   display.vars.lembas_state = 'tools'
@@ -1245,7 +1274,7 @@ test('approve, deny, always, stop: sent to the display while the person stays in
   eq(#display.sent, 3, 'nothing waits: nothing sent')
   eq(native.last 'notice'[3], 'LLeMbas is not waiting for an answer.', 'said')
   w.emit('llembas-stop', win, pane)
-  eq(display.sent[4][2], '\3', 'stop')
+  eq(display.sent[4][2], '/stop\r', 'stop')
   -- no display in the tab
   local alone = fake.pane { id = 5 }
   fake.tab({ alone }, 9)
@@ -1315,7 +1344,7 @@ test('show and hide the display', function()
   fake.tab({ pane }, 2)
   w.emit('llembas-display', win, pane)
   eq(#pane.splits, 1, 'none yet: one is started')
-  eq(pane.splits[1].args[2], 'terminal', 'the display')
+  eq(dargs(pane.splits[1])[2], 'terminal', 'the display')
   eq(pane.activated, 1, 'the focus stays')
   local display = pane.last_split
   w.emit('llembas-display', win, pane)
@@ -1480,6 +1509,25 @@ test('status record by user variable: the file is kept for a shell that could no
   w.emit('user-var-changed', win, fake.pane { id = 13 }, 'llembas_tty_status', 'llembas-tty-status=1\nid=../x\nseq=1\n')
   eq(read_file(dir .. '/run/pane-13.status'), nil, 'no file for what is no record')
   env.LLEMBAS_TTY_STATUS_DIR = false
+end)
+
+test('status records of terminals that are gone are removed when a display starts', function()
+  local dir = fresh_dir 'statussweep'
+  with_cli(dir)
+  env.XDG_RUNTIME_DIR = dir .. '/rt'
+  local base = dir .. '/rt/llembas-tty'
+  sh(string.format("mkdir -p '%s/status-999999999' '%s/status-1' '%s/other'", base, base, base))
+  write_file(base .. '/status-999999999/pane-3.status', 'x')
+  write_file(base .. '/status-1/pane-0.status', 'x')
+  write_file(base .. '/other/pane-0.status', 'x')
+  local _, w = new_layer {}
+  local pane = fake.pane { id = 1, zones = ZONES }
+  fake.tab { pane }
+  w.emit('llembas-ask-line', fake.window(), pane, 'q')
+  eq(read_file(base .. '/status-999999999/pane-3.status'), nil, 'a terminal that is gone: its records go')
+  eq(sh(string.format("ls -1 '%s' | tr '\\n' ' '", base)), 'other status-1', 'and its directory; a living process and other names stay')
+  check(read_file(base .. '/status-1/pane-0.status') ~= nil, 'the records of a process that lives stay')
+  env.XDG_RUNTIME_DIR = false
 end)
 
 test('status record: private panes, AI off, history off', function()

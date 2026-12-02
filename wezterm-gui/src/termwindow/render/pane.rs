@@ -565,7 +565,15 @@ impl crate::TermWindow {
                 }
             }
 
-            pos.pane.with_lines_mut(stable_range.clone(), &mut render);
+            // LLeMbas TTY: the pane's lines go to the painter through what the
+            // terminal draws on the shell's input line (a suggestion, colours);
+            // with none of that on, this is the pane's own with_lines_mut
+            crate::llembas::decorate::with_lines_mut(
+                &pos.pane,
+                pos.is_active,
+                stable_range.clone(),
+                &mut render,
+            );
             if let Some(error) = render.error.take() {
                 return Err(error).context("error while calling with_lines_mut");
             }
