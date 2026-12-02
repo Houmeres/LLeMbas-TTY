@@ -9,18 +9,50 @@ merging upstream stays cheap (`git grep -n 'LLeMbas TTY:'` lists them all).
 llembas/
   lua/default-config.lua      the configuration used when a person has none
   lua/llembas/init.lua        the layer: keys, palette, events, panes, files
-  lua/llembas/core.lua        every decision, as pure functions (no terminal needed)
-  tests/run.lua               tests of both, against tests/fake_wezterm.lua
+  lua/llembas/core.lua        every decision of the layer, as pure functions
+  line/                       a Rust crate with no dependencies: what is decided about a line of
+                              text (the ask line's editor, the input line read from the screen,
+                              the command history, suggestions, the parts of a command line)
+  tests/run.lua               tests of the layer, against tests/fake_wezterm.lua
+  tests/shell-test.sh         the shell integration's status record, in a real bash and zsh
   tests/smoke.sh              headless test of built binaries (CI)
-  shell/                      shell integration: zones, cwd, prompt autocomplete
+  shell/                      shell integration: zones, cwd, the status record
   packaging/                  desktop file, appdata, icons, package.sh (.deb, tarball)
   setup/llembas-tty-setup     installs the LLeMbas CLI and LLeMbas IDE when missing, verified
-  ci/                         disable-upstream-workflows.sh
+  ci/                         cargo-annotated.sh, disable-upstream-workflows.sh
+wezterm-gui/src/llembas/      the thin Rust part in the terminal: the ask line (an overlay), what
+                              is drawn on the input line when a pane is painted, wezterm.llembas
 scripts/
   test-lua.sh                 run tests/run.lua with lua5.4, lua, luajit or nvim -l
   hygiene.sh                  nothing private in what the fork adds
 .github/workflows/llembas-tty.yml
 ```
+
+## The three parts
+
+| Part | Where | What it may do |
+|---|---|---|
+| The layer | `llembas/lua/` (Lua, built into the binary) | keys, palette, events; starts the display; talks to the CLI; writes the context file. Tested here, without a terminal. |
+| The line logic | `llembas/line/` (Rust, no dependencies) | decides: editing, where the input line is among cells, what to suggest, what a part of a command line is. Knows no window, pane or font. Tested by `cargo test -p llembas-line`. |
+| The drawing | `wezterm-gui/src/llembas/` (Rust) | fetches cells, places the result, takes keys. As thin as it can be, because only a person at a screen can check it. |
+
+The layer asks for the drawing through `wezterm.llembas` (`wezterm-gui/src/llembas/lua.rs`):
+`ask_line(window, pane, { prefix, event })`, `configure { … }`, `notice(pane, text)`,
+`set_private(pane_id, on)`, `command_ended(pane, exit, cwd)`, `clear_history()`. The layer
+looks for each before calling it, so it also runs where they are missing (the mux server,
+the tests).
+
+**Upstream files the drawing touches**, each one block with a `LLeMbas TTY:` comment:
+
+| File | The block | Why there |
+|---|---|---|
+| `wezterm-gui/src/main.rs` | `mod llembas;` and one `add_context_setup_func` | where the terminal's other Lua modules are registered |
+| `wezterm-gui/src/termwindow/render/pane.rs` | the pane's `with_lines_mut` goes through `llembas::decorate::with_lines_mut` | the one place a pane's lines are handed to the painter; with nothing on it is the same call as before |
+| `wezterm-gui/src/termwindow/keyevent.rs` | a key no binding took may take the suggestion | after key bindings, before the key is sent to the pane |
+| `wezterm-gui/Cargo.toml`, `Cargo.lock` | the dependency on `llembas/line` | |
+
+The ask line needs no block of its own: it is an overlay over the pane, as the terminal's
+search and quick select are, assigned through the functions those use.
 
 ## How the layer gets into the terminal
 
@@ -53,16 +85,25 @@ A new Lua module must be added to `MODULES` in `config/src/llembas.rs`.
 
 ## The contract with the LLeMbas CLI
 
-The agent is the LLeMbas CLI, unchanged in role. The terminal drives it:
+The engine is the LLeMbas CLI; its specification (`harness/acp.md` in the CLI's repository,
+*A terminal as the client*, contract 2) is the authority. What the terminal does of it, and
+where each point is in the code (one function or constant each, in `lua/llembas/core.lua`):
 
-| The terminal | The CLI |
-|---|---|
-| reads user variables `lembas_session`, `lembas_title`, `lembas_model`, `lembas_mode`, `lembas_effort`, `lembas_state` (`idle`, `waiting`, `thinking`, `tools`, `writing`, `asking`), `lembas_context` (percent), `lembas_tokens`, `lembas_spend` | sets them with OSC 1337 `SetUserVar` |
-| starts `lembas --terminal-context <file>` in a new pane, or writes `/terminal-context <file>` + Enter into a running session | reads the file, deletes it |
-| writes the question as a bracketed paste + Enter, once the session reports `lembas_state=idle` | takes it as a prompt |
-| exports `LLEMBAS_TTY` (version), `LLEMBAS_TTY_PANE`, `LLEMBAS_TTY_EXECUTABLE` to every pane | its terminal tools run `$LLEMBAS_TTY_EXECUTABLE cli send-text --pane-id N --no-paste` and `cli get-text --pane-id N` |
-| shell integration pipes the line so far to `lembas complete --shell <zsh\|bash> --cwd <dir> --timeout-ms 2500` | prints only the rest of the line; nothing means no suggestion |
-| runs `lembas sessions --json` for the resume list (falls back to `/sessions` in a new session) | prints a list of objects with `id`, and `title`, `model`, `root` |
+| The terminal | Where | The CLI |
+|---|---|---|
+| asks what the CLI can do: `lembas --version --json`; needs `terminal_contract` ≥ 2 and the part it is about to use (`terminal_surface`, `terminal_models`) | `cli_info`, `cli_has`, `CAP`, `CONTRACT` | prints one JSON object |
+| starts the display: `lembas terminal --window <id> --pane <n> [--terminal-context <file>] [--mode manual\|auto] [--new]`, to the right of the pane; the id is this run of the terminal and the tab | `display_args`, `window_id`, `held` | one conversation per id |
+| writes a question, in one write: `/terminal-context <file>` + Enter when there is a context, then the question as a bracketed paste + Enter; at once when the display reports a state, else when it first says `idle` | `ask_bytes` | a new turn, or words added to the running one |
+| writes a line for the display, each one write: `/approve`, `/always`, `/deny`, `/stop`, `/new`, `/model <ref>`, `/mode <name>` | `DISPLAY_KEYS`, `display_line` | |
+| reads user variables `lembas_session`, `_title`, `_model`, `_mode`, `_effort`, `_state` (`idle`, `waiting`, `thinking`, `tools`, `writing`, `asking`), `_context`, `_tokens`, `_spend`, and of the display `lembas_surface` (`display`) and `lembas_ask` (`<kind> <keys> <text>`) | `session_from_vars`, `parse_ask` | sets them with OSC 1337 `SetUserVar` |
+| lists and sets the terminal's two models: `lembas terminal models --json`, `lembas terminal models set --main\|--autocomplete <model>` | `models_args`, `models_set_args`, `terminal_models` | keeps them |
+| exports `LLEMBAS_TTY` (version), `LLEMBAS_TTY_PANE`, `LLEMBAS_TTY_EXECUTABLE`, `LLEMBAS_TTY_STATUS_DIR` to every pane | Rust (identity), `apply` | types into a pane with `$LLEMBAS_TTY_EXECUTABLE cli send-text --pane-id N --no-paste`, reads it with `cli get-text` |
+| the shell integration writes the pane's status record at every prompt and when a command starts: `$LLEMBAS_TTY_STATUS_DIR/pane-<n>.status` and the user variable `llembas_tty_status`; the layer writes the file from the variable for a shell that could not (`via=uservar`) | `shell/llembas-tty.sh`, `parse_status`, `status_text`, `status_dir`, `status_dir_of` | waits for it after typing a command |
+| asks for the rest of a line: the line on standard input of `lembas complete --shell <bash\|zsh\|fish> [--cwd <dir>] --timeout-ms 2500` | `wezterm-gui/src/llembas/complete.rs` | prints only the rest; nothing means no suggestion |
+
+The status directory is `<runtime directory>/llembas-tty/status-<process id of the terminal>`:
+two terminals number their panes alike, so each keeps its records apart. Directories of
+terminals that are gone are removed when a display starts.
 
 The context file is JSON, mode 0600, in the terminal's runtime directory,
 named `context-<unix seconds>-<random>.json`:
@@ -73,13 +114,24 @@ named `context-<unix seconds>-<random>.json`:
   "screen": "…only when the shell marks no commands…" }
 ```
 
-`exit` is always `null` today: WezTerm's Lua interface does not expose the
-exit status that OSC 133 `D` carries. Files older than ten minutes are
-removed the next time one is written.
+It is still version 1 (which the CLI reads): `exit` is `null`, and the blocks carry no
+`seq`. Files older than ten minutes are removed the next time one is written.
 
-Whether a CLI is new enough is decided in exactly one function,
-`core.cli_supports_terminal`, today by comparing `lembas --version` with
-`core.MIN_CLI_VERSION`.
+## What the terminal draws on the input line
+
+`wezterm-gui/src/llembas/decorate.rs`, at the moment a pane is painted: the rows near the
+cursor are read as cells, `llembas_line::zone` finds the input line among them (the cells the
+shell integration marked as input, touching the cursor), and a *plan* says which cells get
+another text colour and what text is placed after the cursor. The painter is handed the
+pane's own lines, with copies of the few rows the plan changes. Nothing is written to the
+pane and the terminal's model of the screen is not touched. The plan is kept while the
+pane's content, the cursor and what is on stay the same.
+
+Off for a pane: while a full-screen program has it, without the shell integration, when the
+input line is longer than three rows, under an overlay (search, copy mode, the ask line),
+and when the options are off. The suggestion is drawn only in the pane that has the
+keyboard, over blank cells only. Whether a command or a path exists is looked up only for a
+local pane whose shell reports this machine as its host.
 
 ## Checking a change without building
 
@@ -87,10 +139,15 @@ Whether a CLI is new enough is decided in exactly one function,
 scripts/test-lua.sh --all      # the layer, with every Lua found
 scripts/hygiene.sh
 rustfmt --check --edition 2018 <file>     # for a Rust file you touched
+rustfmt --check --edition 2021 llembas/line/src/*.rs
+llembas/tests/shell-test.sh    # the status record, in bash and zsh
 shellcheck llembas/shell/*.sh llembas/shell/autocomplete.bash; zsh -n llembas/shell/autocomplete.zsh
 ```
 
-The terminal itself is built by CI only. `llembas/tests/smoke.sh <dir>` runs
+The terminal itself is built by CI only, and so are the tests of `llembas/line`
+(`cargo test -p llembas-line`, the first Rust step of the workflow). CI's log needs a login
+to read; `llembas/ci/cargo-annotated.sh` therefore turns every compiler error and failed test
+into an annotation on the run, which does not. `llembas/tests/smoke.sh <dir>` runs
 against built binaries with no display: names, directories, variables, the
 built-in layer and the `cli` commands the LLeMbas CLI uses.
 
@@ -132,9 +189,12 @@ scripts/test-lua.sh --all
 Conflicts can only be in the blocks that grep lists. If upstream changes how
 panes get their environment, how configuration files are found, or the Lua
 API the layer calls (`pane:get_semantic_zones`, `get_text_from_semantic_zone`,
-`get_user_vars`, `split`, `PromptInputLine`, `InputSelector`,
-`update-status`, `format-tab-title`, `augment-command-palette`,
-`user-var-changed`), re-read those blocks and `lua/llembas/init.lua`.
+`get_user_vars`, `split`, `activate`, `tab_id`, `PromptInputLine`, `InputSelector`,
+`SpawnCommandInNewTab`, `TogglePaneZoomState`, `update-status`, `format-tab-title`,
+`augment-command-palette`, `user-var-changed`), re-read those blocks and
+`lua/llembas/init.lua`. If it changes the `Pane` trait, how overlays are assigned
+(`assign_overlay_for_pane`), `WithPaneLines`, or `Line`'s cells, re-read
+`wezterm-gui/src/llembas/` against `overlay/quickselect.rs`, which it is modelled on.
 
 ## Later
 
@@ -150,8 +210,11 @@ API the layer calls (`pane:get_semantic_zones`, `get_text_from_semantic_zone`,
   binary names); the packaging (`ci/deploy.sh`, the installer script, the
   `.app` directory's name and icon) still carries WezTerm's names, and the
   layer writes its context file with `chmod`, which Windows does not have.
-- **fish.** Ghost text in fish means replacing its own autosuggestion, which
-  it does not offer a hook for; a key binding like bash's
-  (`commandline -i (… | lembas complete --shell fish)`) is the part that fits.
-- **Ghost text drawn by the terminal** instead of by the shell would work in
-  every shell and over ssh, and needs Rust in the renderer and the key path.
+- **fish.** The shell integration is for bash and zsh. What the terminal draws needs only
+  the marks around the input line (OSC 133) and the status record; a `llembas-tty.fish` that
+  gives both is the part to write.
+- **The shell's aliases and functions** are not known to the terminal, so a command that is
+  one is not marked as existing (and `colors.unknown` is off by default for that reason). The
+  shell integration could publish their names.
+- **Context file version 2** (`blocks[].seq`, `host`): the terminal would keep the status
+  record's `seq` with each command it saw.

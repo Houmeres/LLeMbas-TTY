@@ -1,35 +1,81 @@
 # LLeMbas TTY
 
-**A terminal that is also an agent.** LLeMbas TTY is a fork of
-[WezTerm](https://github.com/wezterm/wezterm) with LLeMbas built in. By default
-it is an ordinary terminal: nothing is started, nothing of a pane is read and
-nothing leaves the machine until you press one of the keys below.
+**LLeMbas in the terminal.** LLeMbas TTY is a fork of
+[WezTerm](https://github.com/wezterm/wezterm) with LLeMbas built into it: you ask at your own
+prompt, the answer shows beside your shell, and what the agent does in a shell it types into
+your pane, at your prompt, where you see it. It is not a terminal that starts another
+program in a split.
 
-The agent is the [LLeMbas CLI](https://github.com/LLeMbas/LLeMbas-CLI)
-(`lembas`), unchanged, and the editor is
-[LLeMbas IDE](https://github.com/LLeMbas/LLeMbas-IDE) (`llembas-ide`). The terminal carries
-no copy of either: it uses the ones you have, the same ones you use outside it, and installs
-what is missing when you ask (*Set-up*, below). The CLI logs in to your own LLeMbas server
-and uses that server's models.
+With AI switched off, or until you press one of the keys below, it is an ordinary terminal:
+nothing is started, nothing of a pane is read and nothing leaves the machine.
 
-**State: beta.** Built and packaged by CI for Linux x86-64 (a `.deb` and a
-tarball on the releases page); macOS and Windows are not packaged yet. The
-parts that need the LLeMbas CLI need one that knows about terminals
-(2.0.0-beta.18 or newer); with an older one the terminal says so in words.
-Version in `VERSION`, changes in `CHANGELOG.md`. MIT, like WezTerm — see
-`LICENSE.md`.
+The engine is the [LLeMbas CLI](https://github.com/LLeMbas/LLeMbas-CLI) (`lembas`), installed
+beside the terminal as its own thing, and the editor is
+[LLeMbas IDE](https://github.com/LLeMbas/LLeMbas-IDE) (`llembas-ide`). The terminal carries no
+copy of either: it uses the ones you have and installs what is missing when you ask
+(*Set-up*, below). The CLI logs in to your own LLeMbas server and uses that server's models.
 
-## What it adds
+**State: beta.** Built and packaged by CI for Linux x86-64 (a `.deb` and a tarball on the
+releases page); macOS and Windows are not packaged yet. Asking needs a LLeMbas CLI that can
+be the terminal's display (2.0.0-beta.19 or newer); with an older one the terminal says so in
+words, with how to update. Version in `VERSION`, changes in `CHANGELOG.md`. MIT, like
+WezTerm — see `LICENSE.md`.
+
+## How it works
+
+- **Ask in place.** `Ctrl+Shift+A` turns the line you are on into a line for a question:
+  `llembas <model> · <mode> › `, so you see which model and mode will answer before you send.
+  Type, `Enter` sends, `Escape` or the key again leaves it — and your shell's line is as it
+  was: nothing you type on the ask line reaches the shell. It edits like a shell line
+  (arrows, `Home`/`End`, `Ctrl`/`Alt`+arrows by word, `Ctrl+W`, `Ctrl+U`, `Ctrl+K`, paste) and
+  `Up`/`Down` walk through your earlier questions. In a full-screen program it is drawn on
+  the bottom row.
+- **The display.** The answer shows in a pane on the right, a third of the width, which the
+  terminal opens when you first ask; the keyboard stays in your shell. It has no prompt of
+  its own: it shows what LLeMbas says, the tools it uses that are not the shell, and what it
+  asks you. `Ctrl+Shift+D` hides and shows it.
+- **Commands happen in your pane.** When LLeMbas runs a command it is typed at your prompt
+  as if you typed it, and its output is in your scrollback. In *manual* mode every command
+  is asked first; `Ctrl+Shift+Y` allows, `Ctrl+Shift+J` denies, from your own pane. In *auto*
+  mode the commands the CLI's rules allow are typed without asking. There are no file-edit
+  tools here: this is for terminal work, and the CLI or the IDE are a key away.
+- **The CLI itself, whole.** `Ctrl+Shift+S` opens `lembas` in a new tab, in the pane's
+  directory, exactly as if you had typed it.
+- **AI on and off.** `Ctrl+Shift+I` switches all of it at any moment; the option `ai` says
+  how the terminal starts. Off: every key below but the switch does nothing (and says so
+  once), no process is started, nothing of a pane is read and nothing leaves the machine.
+- **A shell line with comforts, in any shell.** Drawn by the terminal itself, so they work
+  in bash as in zsh, and inside `ssh` where the other machine's shell has the shell
+  integration:
+  - *suggestions*: the rest of the line, dimmed after the cursor, from the commands this
+    terminal has seen you run. `Right` or `End` takes it, `Alt+Right` one word, anything
+    else just goes on typing;
+  - *colours*: the command (when it exists), options, strings, variables, the signs between
+    commands, comments, and paths that exist;
+  - *AI autocomplete*, off unless you turn it on: when your history has nothing for the
+    line, LLeMbas is asked after a pause and its answer shows in the same place, in italics.
 
 | Key | Command palette (`Ctrl+Shift+P`) | What it does |
 |---|---|---|
-| `Ctrl+Shift+A` | LLeMbas: ask the model | A one-line prompt. Your question goes to LLeMbas with the *terminal context* of the pane you were in (below). If the tab has a LLeMbas pane it is asked there; otherwise one opens to the right, in the same directory. |
+| `Ctrl+Shift+A` | LLeMbas: ask the model | The ask line. The question goes with the *terminal context* of your pane (below). |
 | | LLeMbas: ask about this screen | The same, with what is visible on the screen instead of the last commands — also from a full-screen program. |
-| `Ctrl+Shift+S` | LLeMbas: new session here | Starts `lembas` beside the pane, in its directory. |
-| `Ctrl+Shift+O` | LLeMbas: resume a session | A list of your sessions to pick from. |
-| `Ctrl+Shift+D` | LLeMbas: toggle side display | Shows or hides the session's side display. |
-| `Ctrl+Shift+H` | LLeMbas: private pane on/off | Marks the pane private: nothing of it is ever passed on. |
-| | LLeMbas: log in | Runs `lembas login`. |
+| `Ctrl+Shift+S` | LLeMbas: open the CLI | `lembas`, whole, in a new tab. |
+| `Ctrl+Shift+I` | LLeMbas: AI on/off | The switch. |
+| `Ctrl+Shift+Y` | LLeMbas: approve (allow once) | Answers what LLeMbas asks, from your pane. |
+| | LLeMbas: approve always | Where the question offers it (never for a command typed into your pane). |
+| `Ctrl+Shift+J` | LLeMbas: deny | |
+| `Ctrl+Shift+G` | LLeMbas: stop the turn | |
+| | LLeMbas: new conversation | A tab has one conversation, which goes on until you start a new one. |
+| `Ctrl+Shift+D` | LLeMbas: show/hide the display | Hidden, it runs on behind your pane. |
+| | LLeMbas: choose model | The terminal's own chat model, from your server's list. |
+| | LLeMbas: choose autocomplete model | The terminal's own autocomplete model. |
+| | LLeMbas: choose mode | *manual* or *auto*. |
+| `Ctrl+Shift+H` | LLeMbas: private pane on/off | Nothing of the pane is passed on, and its commands are not remembered. |
+| | LLeMbas: suggestions on/off | |
+| | LLeMbas: syntax highlighting on/off | |
+| | LLeMbas: AI autocomplete on/off | |
+| | LLeMbas: clear command history | |
+| | LLeMbas: log in | `lembas login`, in a new tab. |
 | `Ctrl+Shift+E` | LLeMbas: open LLeMbas IDE here | LLeMbas IDE in a new tab, in the pane's directory. |
 | | LLeMbas: set up (CLI and IDE) | Installs what is missing of the two (below). |
 
@@ -39,13 +85,10 @@ Version in `VERSION`, changes in `CHANGELOG.md`. MIT, like WezTerm — see
   and previous, `CTRL+SHIFT+1`…`9` by number. The session bar below sits in that line, so it
   shows from two tabs on; `config.hide_tab_bar_if_only_one_tab = false` in your own file keeps
   the line always.
-- **Session bar.** When the pane you are in runs LLeMbas, the right of the tab
-  bar shows its model, mode, state and how full its context is. A tab in which
-  LLeMbas waits for you is marked with `●`. With no LLeMbas pane, the bar shows
-  nothing of ours.
-- **Prompt autocomplete**, off by default: in zsh the rest of the line appears
-  dimmed after the cursor (Right arrow or End takes it), in bash a key
-  (`Ctrl+X Ctrl+A`) completes the line. See *Autocomplete* below.
+- **Session bar.** The right of the tab bar shows the model, mode, state and how full the
+  context is of the conversation in the tab you are in, `AI off` when it is off, and
+  `private` for a private pane. A tab in which LLeMbas waits for you is marked with `●`, and
+  what it asks is said at the cursor of your pane, with the keys that answer.
 - **Its own everything.** LLeMbas TTY installs beside WezTerm and shares
   nothing with it: its commands are `llembas-tty`, `llembas-tty-gui` and
   `llembas-tty-mux-server`, its configuration is
@@ -54,7 +97,7 @@ Version in `VERSION`, changes in `CHANGELOG.md`. MIT, like WezTerm — see
 
 ## Set-up: the CLI and LLeMbas IDE
 
-LLeMbas TTY is the terminal of a set of three: the terminal, the LLeMbas CLI (the agent) and
+LLeMbas TTY is the terminal of a set of three: the terminal, the LLeMbas CLI (the engine) and
 LLeMbas IDE (the editor). The other two are installations of their own — in your home
 directory, updated by themselves (`lembas update`, `llembas-ide update`), and the same whether
 you start them here or anywhere else. The terminal looks for `lembas` and `llembas-ide` on
@@ -68,9 +111,11 @@ and nothing already installed is touched. A beta terminal installs the newest be
 one the newest stable releases (`--channel stable|beta` to say otherwise; `--dry-run` to see
 what it would do; `--no-cli`, `--no-ide`).
 
-## What is passed on, and when
+## What is passed on, what is kept, and when
 
-Only when you ask (the two *ask* entries), and only this:
+**With AI off: nothing, to anyone.** With AI on, still nothing until you ask.
+
+**When you send a question** (the two *ask* entries), LLeMbas is given, with it:
 
 - the last 5 commands of that pane with the end of each one's output (200
   lines or 16 KiB at most), and the pane's directory and shell. This needs the
@@ -83,11 +128,35 @@ Never: a pane you marked private, a pane that is asking for a password, a pane
 that runs on another machine, the scrollback as a whole, or anything at all
 while you have not asked. The context is written to a file only you can read,
 in the terminal's runtime directory; LLeMbas deletes it after reading it and
-the terminal removes any that are left after ten minutes. What LLeMbas then
-does with it is the CLI's business and follows its permissions.
+the terminal removes any that are left after ten minutes.
+
+**While a conversation runs**, LLeMbas can read the pane you asked from and type commands
+into it, by its own permissions: in manual mode it asks for each command first. That is the
+CLI's business; it never types at a password prompt.
+
+**AI autocomplete**, when you turned it on: the line you are typing is sent to
+`lembas complete` after a pause, when your own history has no suggestion for it — never an
+empty line, a line that starts with a space, a private pane, or a shell on another machine.
+What comes back is shown as text; nothing runs until you take it and press Enter.
+
+**Kept on this machine, sent nowhere:**
+
+- *The command history* behind the suggestions: `~/.local/share/llembas-tty/command-history`,
+  readable by you alone. One line a command the terminal saw run: when, its exit status, its
+  directory, its text. Never kept: a line that starts with a space, a command of several
+  lines, a command that was not found, anything from a private pane, and nothing you type
+  while a program hides what you type (it is read from the screen, where such text never is).
+  At most 5000 commands. **To clear it:** *LLeMbas: clear command history*, or delete the
+  file. To keep none: `history = { enabled = false }`. It is the terminal's own; your
+  shell's history file is never read.
+- *The pane's status record*, which the shell integration writes at every prompt: whether the
+  shell is at its prompt or running a command, the last exit status, the time, the
+  directory — not what the command was. It is how LLeMbas knows that a command it typed has
+  ended. In the terminal's runtime directory, readable by you alone.
 
 The session bar reads what LLeMbas itself tells the terminal about its session.
-It does not read the pane.
+It does not read the pane. The colours and the suggestion are drawn when a pane is painted:
+nothing is written into the pane for them.
 
 ## Configuration
 
@@ -102,6 +171,7 @@ local config = wezterm.config_builder()
 require('llembas').apply(config, {
   -- every line is optional; these are the defaults
   enabled = true,          -- false: no layer at all
+  ai = true,               -- false: the terminal starts with AI off (the switch still works)
   cli = nil,               -- path of `lembas`; nil: PATH, then ~/.local/bin
   ide = nil,               -- path of `llembas-ide`; nil: the same two places
   session_bar = true,
@@ -109,16 +179,20 @@ require('llembas').apply(config, {
   palette = true,
   bar = { fields = { 'model', 'mode', 'state', 'context' } },
                            -- also: 'session', 'title', 'effort', 'tokens', 'spend'
-  keys = {                 -- false turns a key off
+  keys = {                 -- false turns a key off; any of them can be given a key
     ask = { key = 'A', mods = 'CTRL|SHIFT' },
-    new_session = { key = 'S', mods = 'CTRL|SHIFT' },
-    resume = { key = 'O', mods = 'CTRL|SHIFT' },
-    toggle_display = { key = 'D', mods = 'CTRL|SHIFT' },
+    cli = { key = 'S', mods = 'CTRL|SHIFT' },
+    ai = { key = 'I', mods = 'CTRL|SHIFT' },
+    approve = { key = 'Y', mods = 'CTRL|SHIFT' },
+    deny = { key = 'J', mods = 'CTRL|SHIFT' },
+    stop = { key = 'G', mods = 'CTRL|SHIFT' },
+    display = { key = 'D', mods = 'CTRL|SHIFT' },
     private = { key = 'H', mods = 'CTRL|SHIFT' },
     ide = { key = 'E', mods = 'CTRL|SHIFT' },
+    ask_screen = false, always = false, new = false, model = false, mode = false,
   },
-  split = { direction = 'Right', size = 0.45 },
-  new_session_in = 'split',  -- or 'tab'
+  display = { width = 0.33 },  -- of the pane it opens beside
+  mode = 'manual',         -- the mode a display starts in; or 'auto'
   context = {
     enabled = true,        -- false: questions go alone, nothing of the pane
     blocks = 5,            -- commands passed on (at most 20)
@@ -126,11 +200,24 @@ require('llembas').apply(config, {
     output_bytes = 16384,
     alt_screen = false,    -- true: also the screen of a full-screen program
   },
-  autocomplete = false,
+  suggestions = true,      -- the rest of the line from your own command history
+  highlight = true,        -- the command line in colours
+  autocomplete = false,    -- AI: true, drawn by the terminal; 'shell', by the shell integration
+  history = { enabled = true, max = 5000 },
+  colors = {               -- a number of your colour scheme's palette, '#rrggbb', or false
+    prefix = 6, ghost = 8, notice = 3,
+    command = 2, unknown = false, option = false, string = 3,
+    variable = 6, operator = 5, comment = 8, path = 4,
+  },
 })
 
 return config
 ```
+
+The colours are numbers of your colour scheme's palette, so they follow your theme.
+`unknown` — a command that is not found — is left alone by default, because the terminal
+looks in `PATH` and does not know your shell's aliases and functions; give it a colour to
+mark such words.
 
 To have none of it: leave the line out of your file, pass `{ enabled = false }`,
 or start with `llembas-tty -n`.
@@ -149,16 +236,18 @@ unpacking the tarball, add to `~/.zshrc` or `~/.bashrc`:
 ```
 
 It marks commands and their output for the terminal (WezTerm's own
-integration script, OSC 133 and OSC 7) and does nothing outside LLeMbas TTY.
+integration script, OSC 133 and OSC 7), writes the pane's status record, and
+does nothing outside LLeMbas TTY. The suggestions and the colours need it: it
+is how the terminal knows which cells are your command line.
 
-### Autocomplete
+**On another machine**, reached with `ssh` from a pane: copy `llembas-tty.sh` and `wezterm.sh`
+there and source the first from that shell's rc file with `LLEMBAS_TTY` set (for instance
+`[ -n "$SSH_CONNECTION" ] && LLEMBAS_TTY=remote . ~/.llembas-tty.sh`). Suggestions and
+colours then work there too, drawn by your terminal; whether a command or a path exists is
+not marked, since that is the other machine's to know.
 
-Set `autocomplete = true` in the options above; new panes then have
-`LLEMBAS_TTY_AUTOCOMPLETE=1` and the shell integration turns completion on.
-The line you are typing is sent to `lembas complete` after a short pause —
-never an empty line, never a line that starts with a space, never outside
-LLeMbas TTY. What comes back is put on the line as text; nothing runs until
-you press Enter. If zsh-autosuggestions is loaded, ours stays off.
+The older autocomplete drawn by the shell itself (zsh shows it, bash completes on
+`Ctrl+X Ctrl+A`) is still there as `autocomplete = 'shell'`.
 
 ---
 

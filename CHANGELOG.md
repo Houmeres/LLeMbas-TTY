@@ -3,6 +3,53 @@
 What changed in each release of LLeMbas TTY. WezTerm's own changes are in
 `docs/changelog.md`, as upstream keeps them.
 
+## Unreleased
+
+### Changed
+
+- **LLeMbas in the terminal, not a terminal that starts LLeMbas.** The LLeMbas CLI's own
+  interface is no longer opened in a split. You ask at your own prompt, the answer shows in
+  the terminal's display on the right, and what the agent does in a shell is typed into your
+  pane. The CLI is the engine behind it; `Ctrl+Shift+S` opens the CLI itself, whole, in a new
+  tab. Asking needs LLeMbas CLI 2.0.0-beta.19 or newer; with an older one the terminal says
+  so, with how to update.
+- **The ask line is in place of your shell's line** (`Ctrl+Shift+A`), not a prompt at the top
+  of the window: it names the model and the mode, `Enter` sends, `Escape` or the key again
+  leaves it, and your shell's line is untouched.
+- The display is a third of the pane's width (option `display.width`), and the keyboard stays
+  in your shell when it opens.
+- Keys: `Ctrl+Shift+S` opens the CLI in a tab (it started a session in a split),
+  `Ctrl+Shift+D` shows and hides the display. *Resume a session* is gone from the terminal:
+  a tab keeps its conversation, and the CLI in a tab has its own session list. The options
+  `split` and `new_session_in`, and the keys `new_session`, `resume` and `toggle_display`,
+  are gone with it.
+- *Log in* and *set up* open in a tab.
+- AI autocomplete (`autocomplete = true`) is drawn by the terminal, in every shell. The one
+  the shell integration drew is `autocomplete = 'shell'`.
+
+### Added
+
+- **AI on and off**: the option `ai`, and `Ctrl+Shift+I` at any moment. Off: the LLeMbas keys
+  do nothing, nothing is started, read or sent.
+- **Approvals from your own pane**: `Ctrl+Shift+Y` allows, `Ctrl+Shift+J` denies,
+  `Ctrl+Shift+G` stops the turn; what LLeMbas asks is said at your cursor. Palette entries
+  for *approve always*, *new conversation*, *choose model*, *choose autocomplete model* and
+  *choose mode* (manual, auto). The terminal has its own two models, kept by the CLI.
+- **Suggestions on the shell's line, drawn by the terminal**: the rest of the line from the
+  commands the terminal has seen you run, dimmed after the cursor; `Right` or `End` takes it,
+  `Alt+Right` one word. Needs the shell integration; works in bash and zsh alike.
+- **The command line in colours**, drawn by the terminal: the command when it exists,
+  options, strings, variables, the signs between commands, comments, paths that exist.
+- **The terminal's own command history** for those suggestions, in
+  `~/.local/share/llembas-tty/command-history`, yours alone, never sent anywhere. Not kept: a
+  line that starts with a space, a command that was not found, anything from a private pane.
+  *LLeMbas: clear command history* removes it; `history = { enabled = false }` keeps none.
+- **The pane's status record**: the shell integration says at every prompt, and when a
+  command starts, where the shell stands and how the last command ended. LLeMbas waits for
+  it after typing a command.
+- Options `suggestions`, `highlight`, `history`, `colors`, `mode`, `display`; palette
+  switches for suggestions, highlighting and AI autocomplete.
+
 ## 1.0.0-beta.3 — 2026-12-02
 
 ### Changed
