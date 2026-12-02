@@ -10,7 +10,8 @@
 name: llembas-tty
 on:
   push:
-    branches: [main, dev]
+    # round/**: a branch on which a round of work is built before it is merged into dev
+    branches: [main, dev, "round/**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -71,13 +72,14 @@ jobs:
       - name: The set-up program (what it installs is checked against the release key)
         run: llembas/tests/setup-test.sh
       - name: Build (release)
-        run: cargo build --release --locked -p wezterm -p wezterm-gui -p wezterm-mux-server
+        # through the wrapper: a compiler error is then an annotation on the run as well
+        run: llembas/ci/cargo-annotated.sh build --release --locked -p wezterm -p wezterm-gui -p wezterm-mux-server
       - name: The binaries carry our names
         run: |
           ls -l target/release/llembas-tty target/release/llembas-tty-gui target/release/llembas-tty-mux-server
           target/release/llembas-tty --version
       - name: Tests of the configuration crate (where the layer is built in)
-        run: cargo test --release --locked -p config
+        run: llembas/ci/cargo-annotated.sh test --release --locked -p config
       - name: Smoke test, headless
         run: llembas/tests/smoke.sh target/release
       - name: Package (.deb and tarball)
