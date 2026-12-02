@@ -90,7 +90,7 @@ cat > "$root/DEBIAN/control" <<CONTROL
 Package: llembas-tty
 Version: $debver
 Architecture: $ARCH
-Maintainer: LLeMbas <noreply@llembas.eu>
+Maintainer: LLeMbas <houmeres@houmeres.sk>
 Section: utils
 Priority: optional
 Homepage: https://llembas.eu

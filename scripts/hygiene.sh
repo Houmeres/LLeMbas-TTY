@@ -32,6 +32,14 @@ while IFS= read -r -d '' f; do
   added+=$'\n'$(awk -v f="$f" '{print f": "$0}' "$f")
 done < <(git ls-files -z --others --exclude-standard)
 
+# What is allowed to match, each for a reason — a line of `file: text` as built above:
+allowed=(
+  # The package's maintainer address, as a .deb must carry one: the same that signs every commit.
+  '^llembas/packaging/package\.sh: Maintainer: LLeMbas <houmeres@houmeres\.sk>$'
+)
+allow="$(IFS='|'; echo "${allowed[*]}")"
+added=$(printf '%s\n' "$added" | grep -vE -- "$allow" || true)
+
 found=0
 for pattern in "${patterns[@]}"; do
   # grep: 0 = matched, 1 = no match, anything else is an error and must not read as "clean".
