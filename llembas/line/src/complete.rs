@@ -25,7 +25,13 @@ pub const MAX_BYTES: usize = 2000;
 /// How long the engine is given for an answer when nothing else is said. A
 /// model that runs on the person's own machine may have to be loaded for the
 /// first answer, and an engine that is stopped before that never loads it.
-pub const TIMEOUT_MS_DEFAULT: u64 = 10_000;
+pub const TIMEOUT_MS_DEFAULT: u64 = 8_000;
+/// What the first request gets after autocomplete was switched on or its
+/// model changed: the model may not be loaded yet.
+pub const TIMEOUT_MS_COLD: u64 = 20_000;
+/// What the engine starts a line with that says one of its decisions
+/// (`--debug`): lengths and names, never the line.
+pub const DEBUG_PREFIX: &str = "lembas complete: debug: ";
 pub const TIMEOUT_MS_MIN: u64 = 500;
 /// The most the engine itself accepts.
 pub const TIMEOUT_MS_MAX: u64 = 30_000;
@@ -42,6 +48,16 @@ pub fn clamp_timeout(ms: u64) -> u64 {
         TIMEOUT_MS_DEFAULT
     } else {
         ms.clamp(TIMEOUT_MS_MIN, TIMEOUT_MS_MAX)
+    }
+}
+
+/// The timeout of one request: the first after a change is given longer.
+pub fn timeout_for(ms: u64, cold: bool) -> u64 {
+    let timeout = clamp_timeout(ms);
+    if cold {
+        timeout.max(TIMEOUT_MS_COLD)
+    } else {
+        timeout
     }
 }
 
@@ -266,6 +282,9 @@ pub struct Request {
     pub timeout_ms: u64,
     /// The terminal's version, as the engine's environment says it (`LLEMBAS_TTY`).
     pub version: String,
+    /// Ask the engine to say each of its decisions (`--debug`): only of an
+    /// engine that knows the option.
+    pub debug: bool,
 }
 
 /// THE command line of a completion, in one place: what follows the CLI's path.
@@ -282,6 +301,9 @@ pub fn args(req: &Request) -> Vec<String> {
     if !req.model.is_empty() {
         args.push("--model".to_string());
         args.push(req.model.clone());
+    }
+    if req.debug {
+        args.push("--debug".to_string());
     }
     args
 }
@@ -365,6 +387,18 @@ fn read_some(source: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Rec
 /// the engine writes to its standard error is kept: it is the sentence that
 /// says why there is no suggestion.
 pub fn run(req: &Request, wanted: &dyn Fn() -> bool) -> Outcome {
+    run_said(req, wanted).0
+}
+
+/// [`run`], and with it what the engine said of its decisions (`--debug`),
+/// a line each, for the person.
+pub fn run_said(req: &Request, wanted: &dyn Fn() -> bool) -> (Outcome, Vec<String>) {
+    let mut decisions = Vec::new();
+    let outcome = run_inner(req, wanted, &mut decisions);
+    (outcome, decisions)
+}
+
+fn run_inner(req: &Request, wanted: &dyn Fn() -> bool, decisions: &mut Vec<String>) -> Outcome {
     let timeout = clamp_timeout(req.timeout_ms);
     let mut command = Command::new(&req.cli);
     command
@@ -409,7 +443,23 @@ pub fn run(req: &Request, wanted: &dyn Fn() -> bool) -> Outcome {
     };
     let wait = Duration::from_millis(500);
     let answer = stdout.recv_timeout(wait).unwrap_or_default();
-    let said = shorten(&stderr.recv_timeout(wait).unwrap_or_default(), 200);
+    // The engine's decisions apart from its sentence: the first line that
+    // is not one of them.
+    let mut said = String::new();
+    for line in stderr.recv_timeout(wait).unwrap_or_default().lines() {
+        match line.strip_prefix(DEBUG_PREFIX) {
+            Some(decision) => {
+                if decisions.len() < 16 {
+                    decisions.push(shorten(decision, 160));
+                }
+            }
+            None => {
+                if said.is_empty() {
+                    said = shorten(line, 200);
+                }
+            }
+        }
+    }
     if !status.success() {
         return Outcome::Failed(if said.is_empty() {
             match status.code() {
@@ -439,6 +489,8 @@ pub struct Attempt {
 /// The last few attempts, and the last reason nothing was asked.
 #[derive(Debug, Default)]
 pub struct Log {
+    /// What the engine said of its decisions at the newest attempt.
+    decisions: Vec<String>,
     attempts: VecDeque<Attempt>,
     skipped: Option<(SystemTime, Skip)>,
 }
@@ -465,6 +517,11 @@ impl Log {
             took_ms,
             outcome,
         });
+    }
+
+    /// What the engine said of its decisions at the attempt just kept.
+    pub fn decisions(&mut self, lines: Vec<String>) {
+        self.decisions = lines;
     }
 
     pub fn skip(&mut self, at: SystemTime, why: Skip) {
@@ -511,6 +568,12 @@ impl Log {
                     a.took_ms,
                     a.outcome.sentence()
                 ));
+            }
+        }
+        if !self.decisions.is_empty() {
+            lines.push("the engine, at the newest of them:".to_string());
+            for d in &self.decisions {
+                lines.push(format!("  {}", d));
             }
         }
         if let Some((at, why)) = &self.skipped {
@@ -680,6 +743,7 @@ mod tests {
             model: String::new(),
             timeout_ms: 0,
             version: "1.2.3".to_string(),
+            debug: false,
         }
     }
 
@@ -695,7 +759,7 @@ mod tests {
                 "--cwd",
                 "/home/person/my project",
                 "--timeout-ms",
-                "10000"
+                "8000"
             ]
         );
         req.model = "local/fast".to_string();
@@ -703,7 +767,13 @@ mod tests {
         let a = args(&req);
         assert_eq!(a[a.len() - 2..], ["--model", "local/fast"]);
         assert_eq!(a[6], "30000", "no more than the engine takes");
+        req.debug = true;
+        assert_eq!(args(&req).last().map(|s| s.as_str()), Some("--debug"));
         assert_eq!(clamp_timeout(1), TIMEOUT_MS_MIN);
+        // the first request after a change is given longer
+        assert_eq!(timeout_for(0, false), 8000);
+        assert_eq!(timeout_for(0, true), 20_000);
+        assert_eq!(timeout_for(25_000, true), 25_000);
         assert_eq!(clamp_timeout(4000), 4000);
     }
 
@@ -864,6 +934,33 @@ mod tests {
         };
         assert_eq!(run(&req, &twice), Outcome::Cancelled);
         assert!(started.elapsed() < Duration::from_secs(2));
+
+        // 7. An engine asked to say its decisions: they are kept apart from
+        //    its sentence.
+        let talking = stand_in(
+            "lembas-talks",
+            "cat > /dev/null\necho 'lembas complete: debug: shell bash, cwd /x, timeout 8000 ms' >&2\n\
+             echo 'lembas complete: debug: not logged in, no request' >&2\n\
+             echo 'lembas complete: not logged in' >&2\nexit 1",
+        );
+        let mut req = request(&cli(&talking));
+        req.debug = true;
+        let (outcome, decisions) = run_said(&req, &always);
+        assert_eq!(
+            outcome,
+            Outcome::Failed("lembas complete: not logged in".to_string())
+        );
+        assert_eq!(decisions.len(), 2);
+        assert_eq!(decisions[0], "shell bash, cwd /x, timeout 8000 ms");
+        let mut log = Log::default();
+        log.attempt(SystemTime::now(), "git che", 30, outcome);
+        log.decisions(decisions);
+        let status = log.status(SystemTime::now(), "/x/lembas", "", 0);
+        assert!(
+            status.contains("  shell bash, cwd /x, timeout 8000 ms"),
+            "{}",
+            status
+        );
 
         // 6. What a model says is text: one plain line of it is offered.
         let hostile = stand_in(

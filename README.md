@@ -146,16 +146,20 @@ in the terminal's runtime directory; LLeMbas deletes it after reading it and
 the terminal removes any that are left after ten minutes.
 
 **While a conversation runs**, LLeMbas can read the pane you asked from and type commands
-into it, by its own permissions: in manual mode it asks for each command first. That is the
-CLI's business; it never types at a password prompt.
+into it, by its own permissions: in manual mode a command is placed at your prompt for you
+to run, and only at an empty prompt — nothing is ever added to what you typed. That is the
+CLI's business; it never types at a password prompt. So that it knows your prompt is empty
+whatever your prompt looks like, the terminal writes, with AI on, a four-line *input mark*
+beside each pane's status record: which prompt it is of, and whether anything stands on its
+input line — never what.
 
 **AI autocomplete**, when you turned it on: the line you are typing is sent to
 `lembas complete` after a pause, when your own history has no suggestion for it — never an
 empty line, a line of fewer than three characters, a line that starts with a space, a
 private pane, or a shell on another machine. What comes back is shown as text; nothing runs
-until you take it and press Enter. The engine is given ten seconds for an answer
-(`autocomplete_timeout_ms`): a model on your own machine may have to be loaded for the first
-one. The last few attempts — the start of the line, how long it took, what came back — are
+until you take it and press Enter. The engine is given eight seconds for an answer
+(`autocomplete_timeout_ms`), and twenty for the first one after you switch autocomplete on or
+change its model: a model on your own machine may have to be loaded. The last few attempts — the start of the line, how long it took, what came back — are
 kept in memory for *LLeMbas: autocomplete status* and go when the terminal closes.
 
 ## Settings
@@ -256,7 +260,7 @@ require('llembas').apply(config, {
   suggestions = true,      -- the rest of the line from your own command history
   highlight = true,        -- the command line in colours
   autocomplete = false,    -- AI: true, drawn by the terminal; 'shell', by the shell integration
-  autocomplete_timeout_ms = 10000,  -- how long LLeMbas is given for the rest of a line
+  autocomplete_timeout_ms = 8000,   -- how long LLeMbas is given for the rest of a line
   history = { enabled = true, max = 5000 },
   colors = {               -- a number of your colour scheme's palette, '#rrggbb', or false
     prefix = 6, ghost = 8, notice = 3,

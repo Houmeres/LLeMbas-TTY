@@ -226,6 +226,14 @@ local function key_name(name, palette_name)
   return '"' .. palette_name .. '" in the command palette'
 end
 
+-- Does the CLI found say its decisions when asked (`lembas complete --debug`,
+-- with contract 3)? From what it already said of itself: nothing is started.
+function M.engine_explains()
+  local cli = M.find_cli()
+  local cached = cli and global('cli_info')['c:' .. cli]
+  return cached ~= nil and cached.known == true and type(cached.contract) == 'number' and cached.contract >= 3
+end
+
 -- Tell the terminal's own part what is on. Called when the layer is applied
 -- and whenever a switch moves.
 local function push_native()
@@ -243,6 +251,12 @@ local function push_native()
     -- the autocomplete model chosen in the terminal; '' leaves it to the engine
     ac_model = M.value 'autocomplete_model' or '',
     ac_timeout_ms = opts.autocomplete_timeout_ms,
+    -- an engine of contract 3 says each of its decisions when asked (--debug);
+    -- known only once the CLI was asked what it can do, which is never done here
+    ac_debug = M.engine_explains(),
+    -- the input mark of each pane whose shell reports where it stands: by it
+    -- LLeMbas knows that a prompt is empty before it places a command there
+    input_mark = ai,
     history = opts.history.enabled,
     history_max = opts.history.max,
     colors = opts.colors,
@@ -701,7 +715,8 @@ sweep_status = function()
       elseif io.open('/proc/self/stat', 'r') then
         local ok2, files = pcall(wezterm.read_dir, dir)
         for _, f in ipairs(ok2 and type(files) == 'table' and files or {}) do
-          if (f:match('([^/]+)$') or ''):match('^pane%-%d+%.status') then
+          local name = f:match('([^/]+)$') or ''
+          if name:match('^pane%-%d+%.status') or name:match('^pane%-%d+%.input') then
             os.remove(f)
           end
         end
@@ -1515,6 +1530,17 @@ local function status_changed(window, pane, value)
   end
   -- where this shell stands, for a hint that belongs to one prompt
   global('status_at')[pane_key(pane:pane_id())] = string.format('%s:%d:%s', rec.id, rec.seq, rec.state)
+  -- and for the terminal's own part, which writes the pane's input mark
+  -- beside the status record. Only with AI on: its one reader is LLeMbas.
+  local n0 = native()
+  if n0 and n0.status then
+    local dir = M.is_on 'ai' and is_local(pane) and status_dir() or nil
+    if dir then
+      pcall(n0.status, pane:pane_id(), rec.id, rec.seq, rec.state, dir)
+    else
+      pcall(n0.status, pane:pane_id(), nil)
+    end
+  end
   sync_hint(window, pane)
   -- a new prompt of the pane the person is in: its directory may be another
   if rec.state == 'prompt' then

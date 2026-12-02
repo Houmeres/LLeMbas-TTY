@@ -1494,13 +1494,13 @@ test('settings: what the store says, as the layer keeps it', function()
   eq(core.setting_line('ai', true, 'global'), 'AI: on  ·  everywhere', 'for the machine')
   -- the commands
   eq(table.concat(core.settings_args('lembas', '/d'), ' '), 'lembas terminal settings --cwd /d --json', 'read')
-  eq(table.concat(core.settings_set_args('lembas', 'here', '/d', 'mode', 'auto'), ' '), 'lembas terminal settings set --cwd /d mode=auto', 'for the directory')
-  eq(table.concat(core.settings_set_args('lembas', 'everywhere', '/d', 'ai', false), ' '), 'lembas terminal settings set --global ai=false', 'for the machine')
-  eq(table.concat(core.settings_set_args('lembas', 'everywhere', nil, 'mode', nil), ' '), 'lembas terminal settings set --global mode=default', 'removed')
+  eq(table.concat(core.settings_set_args('lembas', 'here', '/d', 'mode', 'auto'), ' '), 'lembas terminal settings set --cwd /d --json mode=auto', 'for the directory')
+  eq(table.concat(core.settings_set_args('lembas', 'everywhere', '/d', 'ai', false), ' '), 'lembas terminal settings set --global --json ai=false', 'for the machine')
+  eq(table.concat(core.settings_set_args('lembas', 'everywhere', nil, 'mode', nil), ' '), 'lembas terminal settings set --global --json mode=default', 'removed')
   eq(core.settings_set_args('lembas', 'here', nil, 'mode', 'auto'), nil, 'no directory: nothing to run')
   eq(core.settings_set_args('lembas', 'here', '/d', 'mode', 'edit'), nil, 'not a value: nothing to run')
   eq(core.settings_set_args('lembas', 'here', '/d', 'nonsense', 'x'), nil, 'not a setting')
-  eq(table.concat(core.settings_forget_args('lembas', '/d'), ' '), 'lembas terminal settings forget --cwd /d', 'forget')
+  eq(table.concat(core.settings_forget_args('lembas', '/d'), ' '), 'lembas terminal settings forget --cwd /d --json', 'forget')
   -- the capability: named, and of contract 3
   check(core.cli_has(core.cli_info(JSON['INFO3']), 'settings'), 'a CLI with the store')
   check(core.cli_has(core.cli_info(JSON['INFO3']), 'placed'), 'and with placing')
@@ -1538,7 +1538,9 @@ test('settings: nothing is read until the first key of LLeMbas', function()
   eq(c.suggestions, false, 'the terminal is told')
   eq(c.ai_complete, true, 'what completes')
   eq(c.ac_model, 'open/flash', 'and with which model')
-  eq(c.ac_timeout_ms, 10000, 'and how long the engine is given')
+  eq(c.ac_timeout_ms, 8000, 'and how long the engine is given')
+  eq(c.ac_debug, true, 'an engine of contract 3 is asked to say its decisions')
+  eq(c.input_mark, true, 'and the input mark is written')
   local mode, from, path = l.value 'mode'
   eq(mode .. ' ' .. from .. ' ' .. path, 'auto directory /home/u/proj', 'a value, and where it comes from')
   -- looked at again and again: read once while it is fresh
@@ -1609,12 +1611,12 @@ test('settings: a choice is kept, here or everywhere', function()
   native.dir = dir .. '/run'
   local l, w, r = store_layer({
     ['terminal settings --cwd /home/u/other --json'] = { true, 'S_OTHER' },
-    ['terminal settings set --global suggestions=false'] = { true, '' },
-    ['terminal settings set --cwd /home/u/other highlight=false'] = { true, '' },
-    ['terminal settings set --cwd /home/u/other mode=auto'] = { true, '' },
-    ['terminal settings set --cwd /home/u/other autocomplete_model=open/flash'] = { true, '' },
-    ['terminal settings set --global display_width=0.50'] = { true, '' },
-    ['terminal settings forget --cwd /home/u/other'] = { true, '' },
+    ['terminal settings set --global --json suggestions=false'] = { true, '' },
+    ['terminal settings set --cwd /home/u/other --json highlight=false'] = { true, '' },
+    ['terminal settings set --cwd /home/u/other --json mode=auto'] = { true, '' },
+    ['terminal settings set --cwd /home/u/other --json autocomplete_model=open/flash'] = { true, '' },
+    ['terminal settings set --global --json display_width=0.50'] = { true, '' },
+    ['terminal settings forget --cwd /home/u/other --json'] = { true, '' },
   }, native)
   local win = fake.window()
   local pane = fake.pane { id = 1, cwd = 'file:///home/u/other' }
@@ -1622,7 +1624,7 @@ test('settings: a choice is kept, here or everywhere', function()
   win.active = pane
   -- the key (no level said): this directory has nothing of its own, so for the machine
   w.emit('llembas-suggestions', win, pane)
-  eq(spawned(w, 'terminal settings set --global suggestions=false'), 1, 'kept for the machine')
+  eq(spawned(w, 'terminal settings set --global --json suggestions=false'), 1, 'kept for the machine')
   eq(native.last 'notice'[3], 'suggestions off  ·  everywhere', 'and said where')
   check(io.open(dir .. '/run/settings-chosen', 'r') ~= nil, 'from now on the settings are read at the first prompt')
   eq(spawned(w, 'terminal settings --cwd /home/u/other --json'), 2, 'read again after our own writing')
@@ -1634,17 +1636,17 @@ test('settings: a choice is kept, here or everywhere', function()
   }
   r['terminal settings --cwd /home/u/other --json'] = { true, 'S_OTHER2' }
   w.emit('llembas-highlight-here', win, pane)
-  eq(spawned(w, 'terminal settings set --cwd /home/u/other highlight=false'), 1, 'kept for the directory')
+  eq(spawned(w, 'terminal settings set --cwd /home/u/other --json highlight=false'), 1, 'kept for the directory')
   eq(native.last 'notice'[3], 'syntax highlighting off  ·  here', 'said')
   eq(l.is_on 'highlight', false, 'and it applies')
   eq(native.last 'configure'[2].highlight, false, 'the terminal is told')
   -- now the directory has settings of its own: the key keeps the next choice there
   w.emit('llembas-mode-pick', win, pane, 'auto')
-  eq(spawned(w, 'terminal settings set --cwd /home/u/other mode=auto'), 1, 'the key follows where the directory already is')
+  eq(spawned(w, 'terminal settings set --cwd /home/u/other --json mode=auto'), 1, 'the key follows where the directory already is')
   eq(native.last 'notice'[3], 'mode: auto  ·  here', 'said')
   -- a model: kept in the store, not by the older command
   w.emit('llembas-autocomplete-model-pick-here', win, pane, 'open/flash')
-  eq(spawned(w, 'terminal settings set --cwd /home/u/other autocomplete_model=open/flash'), 1, 'the autocomplete model, for the directory')
+  eq(spawned(w, 'terminal settings set --cwd /home/u/other --json autocomplete_model=open/flash'), 1, 'the autocomplete model, for the directory')
   eq(spawned(w, 'terminal models set --autocomplete open/flash'), 0, 'not kept twice')
   -- the width of the display
   w.emit('llembas-width-everywhere', win, pane)
@@ -1652,9 +1654,9 @@ test('settings: a choice is kept, here or everywhere', function()
   eq(a.action, 'InputSelector', 'a list of widths')
   eq(a.args.action.args, 'llembas-width-pick-everywhere', 'the pick says where')
   w.emit('llembas-width-pick-everywhere', win, pane, '0.50')
-  eq(spawned(w, 'terminal settings set --global display_width=0.50'), 1, 'kept')
+  eq(spawned(w, 'terminal settings set --global --json display_width=0.50'), 1, 'kept')
   w.emit('llembas-width-pick-everywhere', win, pane, '7')
-  eq(spawned(w, 'terminal settings set --global display_width=7.00'), 0, 'only a width the display can have')
+  eq(spawned(w, 'terminal settings set --global --json display_width=7.00'), 0, 'only a width the display can have')
   -- the list: what applies, where it comes from, and forgetting the directory's own
   w.emit('llembas-settings', win, pane)
   local list = win.actions[#win.actions].action.args
@@ -1670,10 +1672,10 @@ test('settings: a choice is kept, here or everywhere', function()
   check(all:find("Forget this directory's own settings", 1, true), 'forget')
   r['terminal settings --cwd /home/u/other --json'] = { true, 'S_OTHER' }
   w.emit('llembas-settings-pick', win, pane, 'forget')
-  eq(spawned(w, 'terminal settings forget --cwd /home/u/other'), 1, 'forgotten')
+  eq(spawned(w, 'terminal settings forget --cwd /home/u/other --json'), 1, 'forgotten')
   eq(l.is_on 'highlight', true, 'and the machine\'s apply again')
   w.emit('llembas-settings-pick', win, pane, 'forget')
-  eq(spawned(w, 'terminal settings forget --cwd /home/u/other'), 1, 'nothing left to forget')
+  eq(spawned(w, 'terminal settings forget --cwd /home/u/other --json'), 1, 'nothing left to forget')
   -- settings kept for a directory above this one apply here: a key joins them there,
   -- and forgetting names that directory
   JSON['S_SUB'] = {
@@ -1682,19 +1684,19 @@ test('settings: a choice is kept, here or everywhere', function()
     directory = { path = '/home/u/other' },
   }
   r['terminal settings --cwd /home/u/other/src --json'] = { true, 'S_SUB' }
-  r['terminal settings set --cwd /home/u/other suggestions=false'] = { true, '' }
-  r['terminal settings forget --cwd /home/u/other'] = { true, '' }
+  r['terminal settings set --cwd /home/u/other --json suggestions=false'] = { true, '' }
+  r['terminal settings forget --cwd /home/u/other --json'] = { true, '' }
   local sub = fake.pane { id = 4, cwd = 'file:///home/u/other/src' }
   fake.tab { sub }
   win.active = sub
   w.emit('llembas-suggestions', win, sub)
-  eq(spawned(w, 'terminal settings set --cwd /home/u/other suggestions=false'), 1, 'kept where the applying settings are')
+  eq(spawned(w, 'terminal settings set --cwd /home/u/other --json suggestions=false'), 1, 'kept where the applying settings are')
   w.emit('llembas-settings-pick', win, sub, 'forget')
-  eq(spawned(w, 'terminal settings forget --cwd /home/u/other'), 2, 'the entry itself is forgotten')
+  eq(spawned(w, 'terminal settings forget --cwd /home/u/other --json'), 2, 'the entry itself is forgotten')
   win.active = pane
   w.emit('llembas-settings-pick', win, pane, 'k:mode')
   w.emit('llembas-settings-pick', win, pane, nil)
-  eq(spawned(w, 'terminal settings forget --cwd /home/u/other'), 2, 'any other line does nothing')
+  eq(spawned(w, 'terminal settings forget --cwd /home/u/other --json'), 2, 'any other line does nothing')
   -- the store refuses: the choice holds for this run, and that is said
   w.emit('llembas-ai-everywhere', win, pane)
   eq(l.is_on 'ai', false, 'it holds')
@@ -1980,6 +1982,33 @@ test('status records of terminals that are gone are removed when a display start
   eq(sh(string.format("ls -1 '%s' | tr '\\n' ' '", base)), 'other status-1', 'and its directory; a living process and other names stay')
   check(read_file(base .. '/status-1/pane-0.status') ~= nil, 'the records of a process that lives stay')
   env.XDG_RUNTIME_DIR = false
+end)
+
+test('status record: the terminal is told where a shell stands, for the input mark', function()
+  local dir = fresh_dir 'mark'
+  with_cli(dir)
+  local native = fake.native()
+  local _, w = new_layer { native = native }
+  local win, pane = fake.window(), fake.pane { id = 4 }
+  fake.tab { pane }
+  win.active = pane
+  eq(native.last 'configure'[2].input_mark, true, 'with AI on the mark is written')
+  eq(native.last 'configure'[2].ac_debug, false, 'the engine was not asked what it can do: nothing assumed')
+  w.emit('user-var-changed', win, pane, 'llembas_tty_status', 'llembas-tty-status=1\nid=9.1\nseq=6\nstate=prompt\n')
+  local call = native.last 'status'
+  eq(call[2], 4, 'the pane')
+  eq(call[3] .. ' ' .. call[4] .. ' ' .. call[5], '9.1 6 prompt', "the record's id, seq and state")
+  check(call[6]:sub(1, 1) == '/', 'and where the records are kept')
+  -- a pane of another machine's domain, or AI off: no longer followed
+  local far = fake.pane { id = 5, domain = 'SSH:far' }
+  fake.tab { far }
+  w.emit('user-var-changed', win, far, 'llembas_tty_status', 'llembas-tty-status=1\nid=9.2\nseq=1\nstate=prompt\n')
+  eq(native.last 'status'[2], 5, 'said of that pane')
+  eq(native.last 'status'[3], nil, 'that it is not followed')
+  w.emit('llembas-ai', win, pane)
+  eq(native.last 'configure'[2].input_mark, false, 'AI off: no mark')
+  w.emit('user-var-changed', win, pane, 'llembas_tty_status', 'llembas-tty-status=1\nid=9.1\nseq=7\nstate=prompt\n')
+  eq(native.last 'status'[3], nil, 'and the pane is let go')
 end)
 
 test('status record: private panes, AI off, history off', function()

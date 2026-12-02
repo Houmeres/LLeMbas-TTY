@@ -83,13 +83,21 @@ pub fn register(lua: &Lua) -> anyhow::Result<()> {
                     .take(128)
                     .collect(),
                 ac_timeout_ms: table.get::<_, Option<u64>>("ac_timeout_ms")?.unwrap_or(0),
+                ac_debug: table.get::<_, Option<bool>>("ac_debug")?.unwrap_or(false),
+                input_mark: table.get::<_, Option<bool>>("input_mark")?.unwrap_or(false),
                 history: table.get::<_, Option<bool>>("history")?.unwrap_or(false),
                 history_max: table.get::<_, Option<usize>>("history_max")?.unwrap_or(0),
                 colors: colors(table.get::<_, Option<Table>>("colors")?)?,
             };
-            if options != state::options() {
-                // another model, another engine: a line may be asked about again
-                super::complete::forget_answers();
+            let old = state::options();
+            if options != old {
+                // another model, another engine: a line may be asked about
+                // again; and the first answer after such a change may take
+                // longer (the model may have to be loaded)
+                let cold = (options.ai_complete && !old.ai_complete)
+                    || options.ac_model != old.ac_model
+                    || options.cli != old.cli;
+                super::complete::forget_answers(cold);
                 state::set_options(options);
             }
             Ok(())
@@ -169,6 +177,42 @@ pub fn register(lua: &Lua) -> anyhow::Result<()> {
                     })
                 };
                 state::set_hint(pane_id, hint);
+                if Mux::try_get().is_some() {
+                    Mux::notify_from_any_thread(MuxNotification::PaneOutput(pane_id));
+                }
+                Ok(true)
+            },
+        )?,
+    )?;
+
+    // status(pane id, id or nil, seq, state, directory): where the shell of a
+    // pane stands, as its status record said; nil when the layer no longer
+    // follows it. With it the terminal writes the pane's input mark.
+    module.set(
+        "status",
+        lua.create_function(
+            |_,
+             (pane_id, id, seq, state_name, dir): (
+                usize,
+                Option<String>,
+                Option<u64>,
+                Option<String>,
+                Option<String>,
+            )| {
+                let status = match (id, seq, dir) {
+                    (Some(id), Some(seq), Some(dir))
+                        if llembas_line::mark::valid_id(&id) && dir.starts_with('/') =>
+                    {
+                        Some(state::PaneStatus {
+                            id,
+                            seq,
+                            prompt: state_name.as_deref() == Some("prompt"),
+                            dir: dir.into(),
+                        })
+                    }
+                    _ => None,
+                };
+                state::set_status(pane_id, status);
                 if Mux::try_get().is_some() {
                     Mux::notify_from_any_thread(MuxNotification::PaneOutput(pane_id));
                 }

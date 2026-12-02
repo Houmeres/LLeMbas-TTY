@@ -15,6 +15,7 @@ use llembas_line::complete::{self, Log, Outcome, Poll, Request, Skip, Tracker};
 use mux::pane::{CachePolicy, Pane, PaneId};
 use mux::{Mux, MuxNotification};
 use parking_lot::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -23,6 +24,10 @@ lazy_static::lazy_static! {
     /// The last attempts, for "LLeMbas: autocomplete status". In memory only.
     static ref LOG: Mutex<Log> = Mutex::new(Log::default());
 }
+
+/// The next request is the first after autocomplete was switched on or its
+/// model changed: it is given longer.
+static COLD: AtomicBool = AtomicBool::new(true);
 
 /// The shell of a pane by its name, as `lembas complete --shell` takes it.
 fn shell_of(pane: &Arc<dyn Pane>) -> &'static str {
@@ -51,7 +56,7 @@ fn ask(id: u64, pane_id: PaneId, req: Request) {
     }
     let at = SystemTime::now();
     let started = Instant::now();
-    let outcome = complete::run(&req, &|| still_wanted(id));
+    let (outcome, decisions) = complete::run_said(&req, &|| still_wanted(id));
     let took = started.elapsed().as_millis() as u64;
     if outcome == Outcome::Cancelled {
         // the person typed on: the newer line is asked about instead
@@ -72,8 +77,16 @@ fn ask(id: u64, pane_id: PaneId, req: Request) {
         }
         other => log::warn!("LLeMbas autocomplete ({}): {}", req.cli, other.sentence()),
     }
+    if matches!(outcome, Outcome::Suggestion(_) | Outcome::Nothing(_)) {
+        // the engine answered: the model is there
+        COLD.store(false, Ordering::Relaxed);
+    }
     let rest = outcome.rest();
-    LOG.lock().attempt(at, &req.line, took, outcome);
+    {
+        let mut log = LOG.lock();
+        log.attempt(at, &req.line, took, outcome);
+        log.decisions(decisions);
+    }
     TRACKER.lock().finish(id, pane_id, req.line, rest);
     state::changed();
     Mux::notify_from_any_thread(MuxNotification::PaneOutput(pane_id));
@@ -92,8 +105,11 @@ pub fn skipped(why: Skip) {
 
 /// What is on changed (the model, the directory's settings): a line that was
 /// answered may be asked about again.
-pub fn forget_answers() {
+pub fn forget_answers(cold: bool) {
     TRACKER.lock().forget();
+    if cold {
+        COLD.store(true, Ordering::Relaxed);
+    }
 }
 
 /// The terminal's side of the autocomplete in words, for the person.
@@ -105,6 +121,12 @@ pub fn status() -> String {
         &options.ac_model,
         options.ac_timeout_ms,
     );
+    if COLD.load(Ordering::Relaxed) {
+        text.push_str(&format!(
+            "\nthe next request is given {} ms: the first after a change, for a model that may have to be loaded",
+            complete::timeout_for(options.ac_timeout_ms, true)
+        ));
+    }
     if !options.ai_complete {
         text = format!(
             "The terminal is not asking now: AI autocomplete (or AI) is off.\n{}",
@@ -136,8 +158,9 @@ pub fn suggestion(
         cwd,
         line: typed.to_string(),
         model: options.ac_model.clone(),
-        timeout_ms: options.ac_timeout_ms,
+        timeout_ms: complete::timeout_for(options.ac_timeout_ms, COLD.load(Ordering::Relaxed)),
         version: config::llembas_tty_version().to_string(),
+        debug: options.ac_debug,
     };
     let spawned = std::thread::Builder::new()
         .name("llembas-complete".to_string())

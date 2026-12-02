@@ -513,6 +513,22 @@ fn place_notice(
     plan.row_mut(row).texts.push((col, shown, attr));
 }
 
+/// Does an input line stand in the pane that nothing follows, and does it
+/// show something? Asked when the cursor's own row holds no input: a line
+/// carried on over rows, or none at all.
+fn input_stands(pane: &Arc<dyn Pane>) -> bool {
+    let zones = match pane.get_semantic_zones() {
+        Ok(zones) => zones,
+        Err(_) => return false,
+    };
+    match zones.last() {
+        Some(zone) if zone.semantic_type == SemanticType::Input => {
+            !super::record::zone_text(pane, zone).trim().is_empty()
+        }
+        _ => false,
+    }
+}
+
 fn compute(
     pane: &Arc<dyn Pane>,
     active: bool,
@@ -536,8 +552,25 @@ fn compute(
         let at = cursor.y - top;
         if at >= 0 && (at as usize) < lines.len() {
             let at = at as usize;
-            if options.suggestions || options.highlight || options.ai_complete {
-                let rows: Vec<zone::Row> = lines.iter().map(row_of).collect();
+            // The input mark: whether anything stands on the input line of
+            // the prompt the pane's status record is of. LLeMbas places a
+            // command only at an empty one.
+            let marking = if options.input_mark {
+                state::status_at_prompt(pane.pane_id())
+            } else {
+                None
+            };
+            let drawing = options.suggestions || options.highlight || options.ai_complete;
+            let rows: Vec<zone::Row> = if drawing || marking.is_some() {
+                lines.iter().map(row_of).collect()
+            } else {
+                Vec::new()
+            };
+            if let Some(status) = &marking {
+                let typed = zone::row_has_input(&rows[at]) || input_stands(pane);
+                state::mark_input(pane.pane_id(), status, typed);
+            }
+            if drawing {
                 if let Some(zone) = zone::input_zone(&rows, at, cursor.x, dims.cols, MAX_ROWS) {
                     if options.highlight {
                         highlight(pane, &options.colors, &zone, top, &mut plan);
@@ -624,9 +657,11 @@ pub fn plan_for(pane: &Arc<dyn Pane>, active: bool) -> Option<Arc<Plan>> {
     let pane_id = pane.pane_id();
     let notice = state::notice(pane_id);
     let hint = state::hint(pane_id);
+    let marking = options.input_mark && state::status_at_prompt(pane_id).is_some();
     if !(options.suggestions || options.highlight || options.ai_complete)
         && notice.is_none()
         && hint.is_none()
+        && !marking
     {
         return None;
     }

@@ -142,9 +142,10 @@ function M.defaults()
     -- terminal like every suggestion. 'shell': by the shell integration instead (zsh draws
     -- it itself, bash completes on Ctrl+X Ctrl+A), as before the terminal drew its own.
     autocomplete = false,
-    -- How long LLeMbas is given for the rest of a line, in milliseconds (500 to 30000). A
-    -- model on your own machine may have to be loaded for its first answer.
-    autocomplete_timeout_ms = 10000,
+    -- How long LLeMbas is given for the rest of a line, in milliseconds (500 to 30000). The
+    -- first request after autocomplete is switched on or its model changes is given 20000
+    -- at least: a model on your own machine may have to be loaded for its first answer.
+    autocomplete_timeout_ms = 8000,
     -- The terminal's own history of commands it saw run, for the suggestions.
     history = {
       enabled = true,
@@ -1360,12 +1361,13 @@ function M.settings_set_args(cli, level, cwd, key, value)
   else
     args[#args + 1] = '--global'
   end
+  args[#args + 1] = '--json'
   args[#args + 1] = key .. '=' .. text
   return args
 end
 
 function M.settings_forget_args(cli, cwd)
-  return { cli, 'terminal', 'settings', 'forget', '--cwd', cwd }
+  return { cli, 'terminal', 'settings', 'forget', '--cwd', cwd, '--json' }
 end
 
 -- What `lembas terminal settings --cwd <dir> --json` printed, decoded, as the

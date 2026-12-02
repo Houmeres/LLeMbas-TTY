@@ -35,7 +35,7 @@ fn cols_for_row(zone: &SemanticZone, row: StableRowIndex) -> std::ops::Range<usi
 
 /// The text of a zone: its rows joined, with a line break where a row ended
 /// and was not carried on by wrapping.
-fn zone_text(pane: &Arc<dyn Pane>, zone: &SemanticZone) -> String {
+pub(super) fn zone_text(pane: &Arc<dyn Pane>, zone: &SemanticZone) -> String {
     let (top, lines) = pane.get_lines(zone.start_y..zone.end_y + 1);
     let mut text = String::new();
     let mut wrapped = true;

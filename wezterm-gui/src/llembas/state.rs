@@ -67,6 +67,10 @@ pub struct Options {
     pub ac_model: String,
     /// How long the engine is given for a completion; 0 for the default.
     pub ac_timeout_ms: u64,
+    /// The engine knows `--debug`: it is asked to say its decisions.
+    pub ac_debug: bool,
+    /// Write the input mark of panes whose status record is known (AI is on).
+    pub input_mark: bool,
     pub history: bool,
     pub history_max: usize,
     pub colors: Colors,
@@ -88,6 +92,10 @@ lazy_static::lazy_static! {
     static ref NOTICES: Mutex<HashMap<PaneId, (String, Instant)>> = Mutex::new(HashMap::new());
     /// A word that stands at the cursor's row of a pane until it is taken away.
     static ref HINTS: Mutex<HashMap<PaneId, Hint>> = Mutex::new(HashMap::new());
+    /// Where the shell of a pane stands, as its status record said.
+    static ref STATUS: Mutex<HashMap<PaneId, PaneStatus>> = Mutex::new(HashMap::new());
+    /// The input mark last written for a pane: the record's id and seq, typed.
+    static ref MARKS: Mutex<HashMap<PaneId, (String, u64, bool)>> = Mutex::new(HashMap::new());
     static ref COMMANDS: Mutex<Option<Commands>> = Mutex::new(None);
     /// Where the command last remembered for a pane stood on its screen.
     static ref REMEMBERED: Mutex<HashMap<PaneId, (StableRowIndex, usize)>> =
@@ -158,6 +166,73 @@ pub fn notice(pane_id: PaneId) -> Option<String> {
         notices.remove(&pane_id);
     }
     live
+}
+
+/// Where the shell of a pane stands: its status record's id and seq, whether
+/// it is at a prompt, and the directory the records are kept in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PaneStatus {
+    pub id: String,
+    pub seq: u64,
+    pub prompt: bool,
+    pub dir: PathBuf,
+}
+
+/// The layer says where a pane's shell stands, or that it no longer knows.
+pub fn set_status(pane_id: PaneId, status: Option<PaneStatus>) {
+    let mut all = STATUS.lock();
+    if all.get(&pane_id) == status.as_ref() {
+        return;
+    }
+    match status {
+        Some(status) => {
+            if all.len() > 512 {
+                all.clear();
+            }
+            all.insert(pane_id, status);
+        }
+        None => {
+            if let Some(old) = all.remove(&pane_id) {
+                let _ = llembas_line::mark::remove(&old.dir, pane_id);
+            }
+            MARKS.lock().remove(&pane_id);
+        }
+    }
+    drop(all);
+    // the pane is looked at again: its input mark is of this record now
+    changed();
+}
+
+/// The status of a pane whose shell is at a prompt.
+pub fn status_at_prompt(pane_id: PaneId) -> Option<PaneStatus> {
+    STATUS
+        .lock()
+        .get(&pane_id)
+        .filter(|status| status.prompt)
+        .cloned()
+}
+
+/// Write the input mark of a pane when what it says changed: whether
+/// anything stands on the input line of the prompt this record is of.
+pub fn mark_input(pane_id: PaneId, status: &PaneStatus, typed: bool) {
+    let now = (status.id.clone(), status.seq, typed);
+    let mut marks = MARKS.lock();
+    if marks.get(&pane_id) == Some(&now) {
+        return;
+    }
+    match llembas_line::mark::write(&status.dir, pane_id, &status.id, status.seq, typed) {
+        Ok(()) => {
+            if marks.len() > 512 {
+                marks.clear();
+            }
+            marks.insert(pane_id, now);
+        }
+        Err(err) => {
+            // no mark is no harm: LLeMbas then reads the prompt from the screen
+            log::debug!("LLeMbas: the input mark could not be written: {:#}", err);
+            marks.remove(&pane_id);
+        }
+    }
 }
 
 /// A word that stands at the cursor's row of a pane for as long as what it

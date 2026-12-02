@@ -4,6 +4,7 @@
 //! - [`editor`]: the ask line's own small line editor, and how it fits a row.
 //! - [`zone`]: the shell's input line, read from the cells of the screen.
 //! - [`history`]: the terminal's own history of commands it saw run.
+//! - [`mark`]: the input mark, by which LLeMbas knows a prompt is empty.
 //! - [`suggest`]: what is offered after the cursor, and how much a key takes.
 //! - [`tokens`]: the parts of a shell command line, for its colours.
 //! - [`complete`]: asking LLeMbas for the rest of a line - whether to, how the
@@ -16,6 +17,7 @@
 pub mod complete;
 pub mod editor;
 pub mod history;
+pub mod mark;
 pub mod suggest;
 pub mod tokens;
 pub mod zone;

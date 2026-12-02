@@ -113,6 +113,13 @@ fn extend_run(row: &[Cell], k: usize) -> (usize, usize) {
     (from, to)
 }
 
+/// Does a row hold input that shows something? (An input cell that is blank
+/// does not count: a line that was typed and wiped is empty.)
+pub fn row_has_input(row: &Row) -> bool {
+    row.iter()
+        .any(|cell| cell.input && !cell.text.trim().is_empty())
+}
+
 /// Find the input line the cursor is on.
 ///
 /// - `rows`: some rows of the screen, top to bottom, among them the cursor's;
@@ -226,6 +233,17 @@ mod tests {
             });
         }
         cells
+    }
+
+    #[test]
+    fn whether_a_row_holds_input() {
+        assert!(row_has_input(&row("$ git st", "ppiiiiii")));
+        assert!(!row_has_input(&row("$ ", "pp")), "an empty prompt");
+        assert!(
+            !row_has_input(&row("$    ", "ppiii")),
+            "typed and wiped: blank input cells are no input"
+        );
+        assert!(!row_has_input(&Vec::new()));
     }
 
     #[test]

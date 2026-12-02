@@ -20,7 +20,8 @@ What changed in each release of LLeMbas TTY. WezTerm's own changes are in
   to the terminal's log.
 - **The engine is given time.** It was stopped after 2.5 seconds, before a model on the
   person's own machine could be loaded for its first answer; and a request that is closed
-  stops the loading. Now ten seconds by default, and an option: `autocomplete_timeout_ms`.
+  stops the loading. Now eight seconds by default (an option: `autocomplete_timeout_ms`), and
+  twenty for the first request after autocomplete is switched on or its model changes.
 - The autocomplete model chosen in the terminal is passed to the engine with each request.
 - **What LLeMbas asks stands until it is answered.** The word at the cursor's row that says
   an approval or a question waits, with its keys, was gone after four seconds; it now stays
@@ -49,6 +50,12 @@ What changed in each release of LLeMbas TTY. WezTerm's own changes are in
   or newer): the command is put at your prompt and not entered; a dimmed hint — *Enter runs
   · edit freely · Ctrl+C dismisses* — is drawn beside it, or on the empty row below, never
   over it, and goes when you have decided. Nothing of the hint is written to the pane.
+- **The input mark.** With AI on, the terminal writes beside each pane's status record
+  whether anything stands on the input line of that prompt (`pane-<n>.input`: the record's
+  id and seq, `typed=0` or `1` — never the text). By it LLeMbas places a command only at an
+  empty prompt, whatever the prompt looks like, and never adds to what you typed.
+- With an engine that knows `--debug` (contract 3), *autocomplete status* also shows what
+  the engine said of each of its decisions at the newest attempt.
 
 ### For developers
 
@@ -56,8 +63,9 @@ What changed in each release of LLeMbas TTY. WezTerm's own changes are in
   in a reported address, one request at a time, the engine's command line and its run, and
   the attempts in words — tested in CI with a stand-in engine that records its arguments,
   its input and its environment.
-- `wezterm.llembas.hint`, `.complete_status`, `.data_dir`; `configure` takes `ac_model` and
-  `ac_timeout_ms`.
+- `llembas-line` gains `mark` (the input mark's text and file).
+- `wezterm.llembas.hint`, `.status`, `.complete_status`, `.data_dir`; `configure` takes
+  `ac_model`, `ac_timeout_ms`, `ac_debug` and `input_mark`.
 
 ## 1.0.0-beta.4 — 2026-12-02
 
