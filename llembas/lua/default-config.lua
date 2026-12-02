@@ -4,5 +4,11 @@
 -- own file starts from the same four lines.
 local wezterm = require 'wezterm'
 local config = wezterm.config_builder()
+-- A quiet window: no tab bar while there is one tab, and when there are more a plain line of
+-- text at the bottom rather than a strip built into the window's frame. Tabs are opened, closed
+-- and walked by keys (CTRL+SHIFT+T, CTRL+SHIFT+W, CTRL+TAB) whether the bar shows or not.
+config.hide_tab_bar_if_only_one_tab = true
+config.use_fancy_tab_bar = false
+config.tab_bar_at_bottom = true
 require('llembas').apply(config)
 return config

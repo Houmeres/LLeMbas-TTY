@@ -5,6 +5,13 @@ What changed in each release of LLeMbas TTY. WezTerm's own changes are in
 
 ## Unreleased
 
+### Changed
+
+- **A quiet window by default.** No tab bar while a window has one tab; with more, a plain line
+  of text at the bottom instead of a strip in the window's frame. Tabs are opened, closed and
+  walked by keys as before. This is the built-in configuration only: your own file decides for
+  itself. The session bar sits in that line, so with one tab it is not shown.
+
 ### Fixed
 
 - The `.deb` file is named by the version as written (`llembas-tty_1.0.0-beta.2_amd64.deb`). In

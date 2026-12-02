@@ -28,6 +28,12 @@ Version in `VERSION`, changes in `CHANGELOG.md`. MIT, like WezTerm — see
 | `Ctrl+Shift+H` | LLeMbas: private pane on/off | Marks the pane private: nothing of it is ever passed on. |
 | | LLeMbas: log in | Runs `lembas login`. |
 
+- **A quiet window.** With no configuration of your own there is no tab bar while a window has
+  one tab; from the second tab on it is a plain line of text at the bottom. Tabs are worked by
+  keys either way: `CTRL+SHIFT+T` new, `CTRL+SHIFT+W` close, `CTRL+TAB` / `CTRL+SHIFT+TAB` next
+  and previous, `CTRL+SHIFT+1`…`9` by number. The session bar below sits in that line, so it
+  shows from two tabs on; `config.hide_tab_bar_if_only_one_tab = false` in your own file keeps
+  the line always.
 - **Session bar.** When the pane you are in runs LLeMbas, the right of the tab
   bar shows its model, mode, state and how full its context is. A tab in which
   LLeMbas waits for you is marked with `●`. With no LLeMbas pane, the bar shows
