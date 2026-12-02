@@ -14,10 +14,10 @@ llembas/
   tests/smoke.sh              headless test of built binaries (CI)
   shell/                      shell integration: zones, cwd, prompt autocomplete
   packaging/                  desktop file, appdata, icons, package.sh (.deb, tarball)
+  setup/llembas-tty-setup     installs the LLeMbas CLI and LLeMbas IDE when missing, verified
   ci/                         disable-upstream-workflows.sh
 scripts/
   test-lua.sh                 run tests/run.lua with lua5.4, lua, luajit or nvim -l
-  fetch-cli.sh                the pinned LLeMbas CLI (llembas-cli.version), verified
   hygiene.sh                  nothing private in what the fork adds
 .github/workflows/llembas-tty.yml
 ```
@@ -114,8 +114,9 @@ repository needs:
 - The whole history, tags included: the hygiene check needs the commit named
   in `UPSTREAM`, and a release needs the signed tag object for its notes.
 - No secret: the workflow uses only the `GITHUB_TOKEN` it is given, with
-  `contents: write` for the release. The LLeMbas CLI is fetched from its
-  public releases and verified against the release key in `scripts/fetch-cli.sh`.
+  `contents: write` for the release. Nothing else is fetched: the package
+  carries neither the LLeMbas CLI nor LLeMbas IDE (`setup/llembas-tty-setup`
+  installs them on a person's machine, checked against the release key).
 - Workflow permissions that allow `contents: write` (Settings → Actions →
   General → Workflow permissions), or the release step is refused.
 

@@ -451,13 +451,17 @@ test('versions', function()
 end)
 
 test('cli_candidates', function()
-  local c = core.cli_candidates(nil, '/opt/tty/bin', '/usr/local/bin:/usr/bin', false)
-  eq(c[1], '/opt/tty/bin/lembas', 'beside the terminal first')
-  eq(c[2], '/usr/local/bin/lembas', 'then PATH, in order')
-  eq(c[3], '/usr/bin/lembas', 'PATH 2')
-  eq(#core.cli_candidates('/x/lembas', '/opt', '/usr/bin', false), 1, 'explicit: only that')
-  eq(core.cli_candidates(nil, 'C:\\tty', 'C:\\a;C:\\b', true)[3], 'C:\\b\\lembas.exe', 'windows')
+  local c = core.cli_candidates(nil, '/home/ana', '/usr/local/bin:/usr/bin', false)
+  eq(c[1], '/usr/local/bin/lembas', 'PATH first, in order')
+  eq(c[2], '/usr/bin/lembas', 'PATH 2')
+  eq(c[3], '/home/ana/.local/bin/lembas', 'then where its installer puts it')
+  eq(#c, 3, 'and nowhere else: no copy beside the terminal')
+  eq(#core.cli_candidates('/x/lembas', '/home/ana', '/usr/bin', false), 1, 'explicit: only that')
+  eq(core.cli_candidates(nil, nil, 'C:\\a;C:\\b', true)[2], 'C:\\b\\lembas.exe', 'windows')
   eq(#core.cli_candidates(nil, nil, nil, false), 0, 'nothing known')
+  eq(#core.cli_candidates(nil, '/home/ana', '/home/ana/.local/bin', false), 1, 'a directory is tried once')
+  eq(core.ide_candidates(nil, '/home/ana', '/usr/bin', false)[2], '/home/ana/.local/bin/llembas-ide', 'the IDE the same way')
+  eq(core.ide_candidates('/opt/ide', '/home/ana', '/usr/bin', false)[1], '/opt/ide', 'the IDE, explicit')
 end)
 
 test('session_choices and is_session_id', function()
@@ -539,7 +543,7 @@ test('apply: keys, events, and nothing else happens', function()
   local dir = fresh_dir 'apply'
   with_cli(dir)
   local _, w, config = layer({ child_results = NEW }, nil, { keys = { { key = 'x', mods = 'CTRL', action = 'mine' } } })
-  eq(#config.keys, 6, 'five keys added to the one that was there')
+  eq(#config.keys, 7, 'six keys added to the one that was there')
   eq(config.keys[1].action, 'mine', "the person's own key stays first")
   eq(config.keys[2].key, 'A', 'ask')
   eq(config.keys[2].action.action, 'EmitEvent', 'an event')
@@ -550,7 +554,8 @@ test('apply: keys, events, and nothing else happens', function()
     check(w.handlers[name] ~= nil, 'handler for ' .. name)
   end
   local entries = w.emit 'augment-command-palette'
-  eq(#entries, 7, 'seven palette entries')
+  eq(#entries, 9, 'nine palette entries')
+  eq(entries[9].brief, 'LLeMbas: set up (CLI and IDE)', 'last entry')
   eq(entries[1].brief, 'LLeMbas: ask the model', 'first entry')
   eq(#context_files(dir), 0, 'no file written')
 end)
@@ -563,7 +568,7 @@ test('apply: everything can be turned off', function()
     session_bar = false,
     tab_marker = false,
     palette = false,
-    keys = { ask = false, new_session = false, resume = false, toggle_display = false, private = false },
+    keys = { ask = false, new_session = false, resume = false, toggle_display = false, private = false, ide = false },
   })
   eq(#config2.keys, 0, 'no keys')
   eq(w2.handlers['update-status'], nil, 'no bar')
@@ -755,13 +760,60 @@ test('missing CLI: said clearly, never silently', function()
   local win, pane = fake.window(), fake.pane { zones = ZONES }
   w.emit('llembas-ask-line', win, pane, 'q')
   eq(#win.actions, 1, 'a message')
-  check(win.actions[1].action.args.description:find('get.sh | bash', 1, true), 'names the install command')
+  check(win.actions[1].action.args.description:find('LLeMbas: set up (CLI and IDE)', 1, true), 'names the set-up entry')
+  check(win.actions[1].action.args.description:find('llembas-tty-setup', 1, true), 'and the command')
   eq(pane.read_zones, nil, 'nothing read')
   eq(#w.spawned, 0, 'nothing started')
   w.emit('llembas-new-session', win, pane)
   eq(#win.actions, 2, 'a message again')
   check(win.actions[2].action.args.description:find('still not found', 1, true), 'the short one')
   eq(#pane.splits, 0, 'no pane')
+end)
+
+test('the CLI where its installer puts it, off PATH', function()
+  local dir = fresh_dir 'homecli'
+  sh(string.format("mkdir -p '%s/home/.local/bin'", dir))
+  write_file(dir .. '/home/.local/bin/lembas', '#!/bin/sh\n')
+  env.PATH = dir .. '/bin'
+  local l = layer { home_dir = dir .. '/home' }
+  eq(l.find_cli(), dir .. '/home/.local/bin/lembas', 'found in ~/.local/bin')
+  eq(l.find_ide(), nil, 'no IDE there')
+end)
+
+test('set-up: runs the program beside the terminal, in a pane', function()
+  local dir = fresh_dir 'setup'
+  env.PATH = dir .. '/bin'
+  write_file(dir .. '/bin/llembas-tty-setup', '#!/bin/sh\n')
+  local _, w = layer { executable_dir = dir .. '/bin' }
+  local win, pane = fake.window(), fake.pane {}
+  w.emit('llembas-setup', win, pane)
+  eq(#pane.splits, 1, 'a pane')
+  eq(pane.splits[1].args[1], dir .. '/bin/llembas-tty-setup', 'the set-up program')
+  eq(#pane.splits[1].args, 1, 'with nothing added: it asks before it installs')
+  eq(#w.spawned, 0, 'nothing started behind the person')
+end)
+
+test('set-up: not beside the terminal is said', function()
+  local dir = fresh_dir 'nosetup'
+  env.PATH = dir .. '/bin'
+  local _, w = layer {}
+  local win, pane = fake.window(), fake.pane {}
+  w.emit('llembas-setup', win, pane)
+  eq(#pane.splits, 0, 'no pane')
+  check(win.actions[1].action.args.description:find('llembas-tty-setup', 1, true), 'said in words')
+end)
+
+test('LLeMbas IDE: a new tab in the pane\'s directory, or said to be missing', function()
+  local dir = fresh_dir 'ide'
+  env.PATH = dir .. '/bin'
+  local _, w = layer {}
+  local win, pane = fake.window(), fake.pane {}
+  w.emit('llembas-ide', win, pane)
+  check(win.actions[1].action.args.description:find('LLeMbas IDE (llembas-ide) is not installed', 1, true), 'missing: said')
+  write_file(dir .. '/bin/llembas-ide', '#!/bin/sh\n')
+  w.emit('llembas-ide', win, pane)
+  eq(win.actions[2].action.action, 'SpawnCommandInNewTab', 'a new tab')
+  eq(win.actions[2].action.args.args[1], dir .. '/bin/llembas-ide', 'running the IDE')
 end)
 
 test('a CLI that is too old: said in words', function()

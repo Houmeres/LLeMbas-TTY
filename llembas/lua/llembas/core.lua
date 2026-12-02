@@ -51,9 +51,11 @@ M.BAR_FIELDS = {
 function M.defaults()
   return {
     enabled = true,
-    -- Path of the LLeMbas CLI. nil: the one shipped beside this terminal,
-    -- then `lembas` on PATH.
+    -- Path of the LLeMbas CLI. nil: `lembas` on PATH, then in ~/.local/bin
+    -- (where its installer puts it). The terminal carries no copy of its own.
     cli = nil,
+    -- Path of LLeMbas IDE's launcher. nil: `llembas-ide` on PATH, then in ~/.local/bin.
+    ide = nil,
     session_bar = true,
     tab_marker = true,
     palette = true,
@@ -66,6 +68,7 @@ function M.defaults()
       resume = { key = 'O', mods = 'CTRL|SHIFT' },
       toggle_display = { key = 'D', mods = 'CTRL|SHIFT' },
       private = { key = 'H', mods = 'CTRL|SHIFT' },
+      ide = { key = 'E', mods = 'CTRL|SHIFT' },
     },
     split = {
       direction = 'Right',
@@ -343,7 +346,7 @@ local function merge_into(base, over, path, warnings)
   for k, v in pairs(over) do
     local where = path .. tostring(k)
     local d = base[k]
-    if d == nil and not (path == '' and k == 'cli') then
+    if d == nil and not (path == '' and (k == 'cli' or k == 'ide')) then
       warnings[#warnings + 1] = where .. ': not an option of the LLeMbas layer'
     elseif path == 'keys.' then
       -- a key: false turns it off, a table { key =, mods = } sets it
@@ -432,6 +435,10 @@ function M.options(user)
   if o.cli ~= nil and (type(o.cli) ~= 'string' or o.cli == '') then
     warnings[#warnings + 1] = 'cli: expected a path'
     o.cli = nil
+  end
+  if o.ide ~= nil and (type(o.ide) ~= 'string' or o.ide == '') then
+    warnings[#warnings + 1] = 'ide: expected a path'
+    o.ide = nil
   end
   return o, warnings
 end
@@ -945,29 +952,49 @@ function M.cli_supports_terminal(version_text)
   return cmp >= 0
 end
 
--- Where the CLI may be, in the order tried.
---   explicit:       the `cli` option
---   executable_dir: where this terminal's own binaries are
---   path:           $PATH
---   windows:        true on Windows
-function M.cli_candidates(explicit, executable_dir, path, windows)
+-- Where a program of the LLeMbas family may be, in the order tried. Each is an installation of
+-- its own, the same one a person uses outside this terminal: the terminal carries no copy.
+--   name:     'lembas' or 'llembas-ide'
+--   explicit: the option naming its path (then only that)
+--   home:     the person's home directory: <home>/.local/bin is where both installers put
+--             their program, and a terminal started from a desktop's menu often has no PATH
+--             entry for it
+--   path:     $PATH
+--   windows:  true on Windows
+function M.program_candidates(name, explicit, home, path, windows)
   local list = {}
   if explicit then
     list[1] = explicit
     return list
   end
-  local name = windows and 'lembas.exe' or 'lembas'
+  local file = windows and (name .. '.exe') or name
   local sep = windows and '\\' or '/'
-  if type(executable_dir) == 'string' and executable_dir ~= '' then
-    list[#list + 1] = executable_dir .. sep .. name
+  local seen = {}
+  local function add(dir)
+    local candidate = dir .. sep .. file
+    if not seen[candidate] then
+      seen[candidate] = true
+      list[#list + 1] = candidate
+    end
   end
   if type(path) == 'string' then
     local pattern = windows and '[^;]+' or '[^:]+'
     for dir in path:gmatch(pattern) do
-      list[#list + 1] = dir .. sep .. name
+      add(dir)
     end
   end
+  if not windows and type(home) == 'string' and home ~= '' then
+    add(home .. '/.local/bin')
+  end
   return list
+end
+
+function M.cli_candidates(explicit, home, path, windows)
+  return M.program_candidates('lembas', explicit, home, path, windows)
+end
+
+function M.ide_candidates(explicit, home, path, windows)
+  return M.program_candidates('llembas-ide', explicit, home, path, windows)
 end
 
 -- The choices of the "resume a session" list from what
@@ -1011,14 +1038,20 @@ end
 ----------------------------------------------------------------------------
 -- Words
 
-M.INSTALL_COMMAND = 'curl -fsSL https://github.com/LLeMbas/LLeMbas-CLI/releases/latest/download/get.sh | bash'
+-- The program that installs what is missing (llembas/setup/llembas-tty-setup, beside the
+-- terminal's own binaries).
+M.SETUP_NAME = 'llembas-tty-setup'
 
 M.messages = {
-  cli_missing = 'The LLeMbas CLI (lembas) was not found: not beside this terminal and not on PATH.\r\n'
-    .. 'Install it with:\r\n\r\n  '
-    .. M.INSTALL_COMMAND
-    .. '\r\n\r\nor set its path: require("llembas").apply(config, { cli = "/path/to/lembas" })',
-  cli_missing_short = 'The LLeMbas CLI (lembas) is still not found. Install it, or set the `cli` option.',
+  cli_missing = 'The LLeMbas CLI (lembas) is not installed: it is not on PATH and not in ~/.local/bin.\r\n'
+    .. 'Install it with the command palette entry "LLeMbas: set up (CLI and IDE)",\r\n'
+    .. 'or in a shell:  llembas-tty-setup\r\n\r\n'
+    .. 'If it is somewhere else: require("llembas").apply(config, { cli = "/path/to/lembas" })',
+  cli_missing_short = 'The LLeMbas CLI (lembas) is still not found. Run "LLeMbas: set up (CLI and IDE)", or set the `cli` option.',
+  ide_missing = 'LLeMbas IDE (llembas-ide) is not installed: it is not on PATH and not in ~/.local/bin.\r\n'
+    .. 'Install it with the command palette entry "LLeMbas: set up (CLI and IDE)",\r\n'
+    .. 'or in a shell:  llembas-tty-setup',
+  setup_missing = 'The set-up program (llembas-tty-setup) is not beside this terminal. Install the LLeMbas CLI and LLeMbas IDE by their own installers.',
   cli_too_old = 'This LLeMbas CLI is too old to work with the terminal: it is %s, and %s or newer is needed.\r\n'
     .. 'Update it with:  lembas update',
   private = 'This pane is private: nothing of it is passed on. The question was sent alone.',

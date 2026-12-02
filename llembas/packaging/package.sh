@@ -3,18 +3,18 @@
 #
 #   llembas/packaging/package.sh [target-dir] [out-dir]     (default: target, llembas/packaging/dist)
 #
-# Expects: the three release binaries in <target-dir>/release, and the verified LLeMbas CLI in
-# llembas/packaging/bin/lembas (scripts/fetch-cli.sh). Builds nothing itself.
+# Expects: the three release binaries in <target-dir>/release. Builds nothing itself.
 #
 # The tree (the tarball has it under llembas-tty-<version>/, the .deb under /):
-#   usr/lib/llembas-tty/            llembas-tty, llembas-tty-gui, llembas-tty-mux-server, lembas
-#   usr/bin/                        links to the three terminal binaries (not to lembas: the CLI
-#                                   a person installed themselves stays the one on PATH)
+#   usr/lib/llembas-tty/            llembas-tty, llembas-tty-gui, llembas-tty-mux-server, and
+#                                   llembas-tty-setup (installs the LLeMbas CLI and LLeMbas IDE
+#                                   when they are missing; the package carries neither)
+#   usr/bin/                        links to those four
 #   usr/share/llembas-tty/shell/    shell integration: llembas-tty.sh, wezterm.sh, autocomplete.*
 #   usr/share/llembas-tty/lua/      the LLeMbas layer's source, to read (the binary has it built in)
 #   usr/share/applications, metainfo, icons/hicolor
-#   usr/share/doc/llembas-tty/      licences: ours and WezTerm's (LICENSE.md, licenses/), the
-#                                   CLI's (LICENSES-lembas.txt), README, CHANGELOG
+#   usr/share/doc/llembas-tty/      licences: ours and WezTerm's (LICENSE.md, licenses/), README,
+#                                   CHANGELOG
 #   etc/profile.d/llembas-tty.sh    (.deb only)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -24,14 +24,10 @@ OUT="${2:-llembas/packaging/dist}"
 VERSION="$(tr -d '[:space:]' < VERSION)"
 ARCH="$(dpkg --print-architecture)"
 REL="$TARGET/release"
-CLI=llembas/packaging/bin/lembas
 
 for b in llembas-tty llembas-tty-gui llembas-tty-mux-server; do
   [ -x "$REL/$b" ] || { echo "package: $REL/$b is not built" >&2; exit 1; }
 done
-[ -x "$CLI" ] || { echo "package: $CLI is missing (run scripts/fetch-cli.sh)" >&2; exit 1; }
-[ "$("$CLI" --version)" = "$(tr -d '[:space:]' < llembas-cli.version)" ] \
-  || { echo "package: $CLI is not the version in llembas-cli.version" >&2; exit 1; }
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work:?}"' EXIT
@@ -46,8 +42,10 @@ for b in llembas-tty llembas-tty-gui llembas-tty-mux-server; do
   install -m755 -s "$REL/$b" "$lib/$b"
   ln -s "../lib/llembas-tty/$b" "$root/usr/bin/$b"
 done
-# Not stripped: the CLI is a compiled bundle that carries its program after the executable.
-install -m755 "$CLI" "$lib/lembas"
+# No copy of the LLeMbas CLI or of LLeMbas IDE: each is its own installation, the same one used
+# outside this terminal. The set-up program installs what is missing, by their own installers.
+install -m755 llembas/setup/llembas-tty-setup "$lib/llembas-tty-setup"
+ln -s ../lib/llembas-tty/llembas-tty-setup "$root/usr/bin/llembas-tty-setup"
 
 install -m644 llembas/shell/llembas-tty.sh llembas/shell/autocomplete.bash llembas/shell/autocomplete.zsh "$share/shell/"
 install -m644 assets/shell-integration/wezterm.sh "$share/shell/wezterm.sh"
@@ -65,14 +63,10 @@ install -Dm644 llembas/packaging/icons/eu.llembas.tty.svg "$root/usr/share/icons
 install -m644 LICENSE.md README.md CHANGELOG.md "$doc/"
 install -d "$doc/licenses"
 install -m644 licenses/* "$doc/licenses/"
-"$CLI" --licenses > "$doc/LICENSES-lembas.txt"
-chmod 644 "$doc/LICENSES-lembas.txt"
-[ -s "$doc/LICENSES-lembas.txt" ] || { echo "package: the CLI printed no licences" >&2; exit 1; }
 
 mkdir -p "$OUT"
 
-# The tarball: the tree as it is, to unpack anywhere (the binaries find each other and the CLI
-# by their own location; source usr/share/llembas-tty/shell/llembas-tty.sh from the shell's rc).
+# The tarball: the tree as it is, to unpack anywhere (the binaries find each other by their own location; source usr/share/llembas-tty/shell/llembas-tty.sh from the shell's rc).
 name="llembas-tty-$VERSION-linux-$ARCH"
 cp -a "$root" "$work/$name"
 tar -C "$work" --owner=0 --group=0 --numeric-owner -cJf "$OUT/$name.tar.xz" "$name"
@@ -95,6 +89,7 @@ Section: utils
 Priority: optional
 Homepage: https://llembas.eu
 Depends: $depends
+Recommends: curl, openssh-client, git
 Description: A terminal with LLeMbas built in
  LLeMbas TTY is a terminal emulator and multiplexer, a fork of WezTerm,
  with the LLeMbas agent built in. By default it is an ordinary terminal.

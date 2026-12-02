@@ -37,6 +37,8 @@ local EV = {
   toggle_display = 'llembas-toggle-display',
   private = 'llembas-private',
   login = 'llembas-login',
+  ide = 'llembas-ide',
+  setup = 'llembas-setup',
   dismiss = 'llembas-dismiss',
 }
 M.events = EV
@@ -99,14 +101,32 @@ local function file_exists(path)
 end
 
 -- The path of the CLI, or nil. Looks at files only; starts nothing.
-function M.find_cli()
-  local list = core.cli_candidates(opts.cli, wezterm.executable_dir, os.getenv 'PATH', is_windows())
+local function first_existing(list)
   for _, candidate in ipairs(list) do
     if file_exists(candidate) then
       return candidate
     end
   end
   return nil
+end
+
+function M.find_cli()
+  return first_existing(core.cli_candidates(opts.cli, wezterm.home_dir, os.getenv 'PATH', is_windows()))
+end
+
+-- The path of LLeMbas IDE's launcher, or nil. Files only; starts nothing.
+function M.find_ide()
+  return first_existing(core.ide_candidates(opts.ide, wezterm.home_dir, os.getenv 'PATH', is_windows()))
+end
+
+-- The set-up program shipped beside the terminal's binaries, or nil.
+function M.find_setup()
+  local dir = wezterm.executable_dir
+  if type(dir) ~= 'string' or dir == '' then
+    return nil
+  end
+  local path = dir .. '/' .. core.SETUP_NAME
+  return file_exists(path) and path or nil
 end
 
 -- The CLI, or nil after telling the person why not.
@@ -462,6 +482,27 @@ local function login(window, pane)
   end
 end
 
+-- Install what is missing of the family (the CLI, LLeMbas IDE), each as its own installation:
+-- the set-up program runs in a pane, says what it would do, and asks before each step.
+local function setup(window, pane)
+  local program = M.find_setup()
+  if not program then
+    tell(window, pane, core.messages.setup_missing)
+    return
+  end
+  split_with(pane, { program })
+end
+
+-- LLeMbas IDE in a new tab, in the pane's directory.
+local function open_ide(window, pane)
+  local ide = M.find_ide()
+  if not ide then
+    tell(window, pane, core.messages.ide_missing)
+    return
+  end
+  window:perform_action(act.SpawnCommandInNewTab { args = { ide }, cwd = pane_cwd(pane) }, pane)
+end
+
 local function resume(window, pane)
   local cli = need_cli(window, pane)
   if not cli then
@@ -557,6 +598,8 @@ local PALETTE = {
   { 'LLeMbas: toggle side display', 'toggle_display', 'md_dock_right' },
   { 'LLeMbas: private pane on/off', 'private', 'md_eye_off_outline' },
   { 'LLeMbas: log in', 'login', 'md_login' },
+  { 'LLeMbas: open LLeMbas IDE here', 'ide', 'md_code_braces' },
+  { 'LLeMbas: set up (CLI and IDE)', 'setup', 'md_download' },
 }
 
 local function palette()
@@ -589,6 +632,8 @@ local function register_events()
   wezterm.on(EV.toggle_display, toggle_display)
   wezterm.on(EV.private, toggle_private)
   wezterm.on(EV.login, login)
+  wezterm.on(EV.ide, open_ide)
+  wezterm.on(EV.setup, setup)
   wezterm.on(EV.dismiss, function() end)
 
   wezterm.on('user-var-changed', function(_, pane, name, value)
@@ -614,6 +659,7 @@ local KEY_EVENTS = {
   resume = EV.resume,
   toggle_display = EV.toggle_display,
   private = EV.private,
+  ide = EV.ide,
 }
 
 -- apply(config, options): add the layer to a configuration. Returns config.
@@ -629,7 +675,7 @@ function M.apply(config, options)
   end
 
   local keys = config.keys or {}
-  for _, name in ipairs { 'ask', 'new_session', 'resume', 'toggle_display', 'private' } do
+  for _, name in ipairs { 'ask', 'new_session', 'resume', 'toggle_display', 'private', 'ide' } do
     local k = opts.keys[name]
     if k then
       keys[#keys + 1] = { key = k.key, mods = k.mods, action = act.EmitEvent(KEY_EVENTS[name]) }

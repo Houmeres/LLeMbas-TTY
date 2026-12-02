@@ -56,7 +56,7 @@ jobs:
       - name: Shell scripts, the workflow, the desktop file
         run: |
           shellcheck scripts/*.sh llembas/packaging/*.sh llembas/tests/*.sh llembas/ci/*.sh \
-            llembas/shell/llembas-tty.sh llembas/shell/autocomplete.bash
+            llembas/shell/llembas-tty.sh llembas/shell/autocomplete.bash llembas/setup/llembas-tty-setup
           zsh -n llembas/shell/autocomplete.zsh
           zsh -n llembas/shell/llembas-tty.sh
           yamllint -d '{extends: default, rules: {line-length: disable, document-start: disable, truthy: disable}}' .github/workflows/llembas-tty.yml
@@ -68,8 +68,8 @@ jobs:
         with:
           # Upstream's code is not held to "no warnings" here; the action's default would be.
           rustflags: ""
-      - name: The bundled LLeMbas CLI, verified
-        run: scripts/fetch-cli.sh
+      - name: The set-up program (what it installs is checked against the release key)
+        run: llembas/tests/setup-test.sh
       - name: Build (release)
         run: cargo build --release --locked -p wezterm -p wezterm-gui -p wezterm-mux-server
       - name: The binaries carry our names
@@ -86,7 +86,8 @@ jobs:
         run: |
           sudo apt-get install -y ./dist/llembas-tty_*.deb
           llembas-tty --version
-          test -x /usr/lib/llembas-tty/lembas
+          test ! -e /usr/lib/llembas-tty/lembas
+          llembas-tty-setup --dry-run
           llembas/tests/smoke.sh /usr/lib/llembas-tty
           sudo apt-get remove -y llembas-tty
       - name: SHA256SUMS

@@ -6,8 +6,11 @@ it is an ordinary terminal: nothing is started, nothing of a pane is read and
 nothing leaves the machine until you press one of the keys below.
 
 The agent is the [LLeMbas CLI](https://github.com/LLeMbas/LLeMbas-CLI)
-(`lembas`), unchanged; the package carries a verified copy beside the terminal.
-It logs in to your own LLeMbas server and uses that server's models.
+(`lembas`), unchanged, and the editor is
+[LLeMbas IDE](https://github.com/LLeMbas/LLeMbas-IDE) (`llembas-ide`). The terminal carries
+no copy of either: it uses the ones you have, the same ones you use outside it, and installs
+what is missing when you ask (*Set-up*, below). The CLI logs in to your own LLeMbas server
+and uses that server's models.
 
 **State: beta.** Built and packaged by CI for Linux x86-64 (a `.deb` and a
 tarball on the releases page); macOS and Windows are not packaged yet. The
@@ -27,6 +30,8 @@ Version in `VERSION`, changes in `CHANGELOG.md`. MIT, like WezTerm — see
 | `Ctrl+Shift+D` | LLeMbas: toggle side display | Shows or hides the session's side display. |
 | `Ctrl+Shift+H` | LLeMbas: private pane on/off | Marks the pane private: nothing of it is ever passed on. |
 | | LLeMbas: log in | Runs `lembas login`. |
+| `Ctrl+Shift+E` | LLeMbas: open LLeMbas IDE here | LLeMbas IDE in a new tab, in the pane's directory. |
+| | LLeMbas: set up (CLI and IDE) | Installs what is missing of the two (below). |
 
 - **A quiet window.** With no configuration of your own there is no tab bar while a window has
   one tab; from the second tab on it is a plain line of text at the bottom. Tabs are worked by
@@ -46,6 +51,22 @@ Version in `VERSION`, changes in `CHANGELOG.md`. MIT, like WezTerm — see
   `llembas-tty-mux-server`, its configuration is
   `~/.config/llembas-tty/llembas-tty.lua` (or `~/.llembas-tty.lua`), and it
   neither reads WezTerm's files nor talks to a running WezTerm.
+
+## Set-up: the CLI and LLeMbas IDE
+
+LLeMbas TTY is the terminal of a set of three: the terminal, the LLeMbas CLI (the agent) and
+LLeMbas IDE (the editor). The other two are installations of their own — in your home
+directory, updated by themselves (`lembas update`, `llembas-ide update`), and the same whether
+you start them here or anywhere else. The terminal looks for `lembas` and `llembas-ide` on
+your `PATH` and then in `~/.local/bin`.
+
+When one is missing, the palette entry **LLeMbas: set up (CLI and IDE)** — or `llembas-tty-setup`
+in a shell — says which, and asks before installing each. It runs that product's own
+installer from that product's own release, after checking it: the release's `SHA256SUMS` must
+be signed with the LLeMbas release key and the installer must match it. Nothing runs as root
+and nothing already installed is touched. A beta terminal installs the newest betas, a stable
+one the newest stable releases (`--channel stable|beta` to say otherwise; `--dry-run` to see
+what it would do; `--no-cli`, `--no-ide`).
 
 ## What is passed on, and when
 
@@ -81,7 +102,8 @@ local config = wezterm.config_builder()
 require('llembas').apply(config, {
   -- every line is optional; these are the defaults
   enabled = true,          -- false: no layer at all
-  cli = nil,               -- path of `lembas`; nil: the bundled one, then PATH
+  cli = nil,               -- path of `lembas`; nil: PATH, then ~/.local/bin
+  ide = nil,               -- path of `llembas-ide`; nil: the same two places
   session_bar = true,
   tab_marker = true,
   palette = true,
@@ -93,6 +115,7 @@ require('llembas').apply(config, {
     resume = { key = 'O', mods = 'CTRL|SHIFT' },
     toggle_display = { key = 'D', mods = 'CTRL|SHIFT' },
     private = { key = 'H', mods = 'CTRL|SHIFT' },
+    ide = { key = 'E', mods = 'CTRL|SHIFT' },
   },
   split = { direction = 'Right', size = 0.45 },
   new_session_in = 'split',  -- or 'tab'

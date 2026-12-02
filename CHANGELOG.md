@@ -3,6 +3,26 @@
 What changed in each release of LLeMbas TTY. WezTerm's own changes are in
 `docs/changelog.md`, as upstream keeps them.
 
+## Unreleased
+
+### Changed
+
+- **The terminal carries no LLeMbas CLI of its own any more.** It uses the `lembas` you have —
+  on `PATH`, or in `~/.local/bin` where its installer puts it — the same one you use outside the
+  terminal, updated by itself. The package is smaller by that copy.
+- The CLI that 1.0.0-beta.1 and 1.0.0-beta.2 kept in `/usr/lib/llembas-tty/` is removed by the
+  update. If it was the only one you had: run the set-up below once, and log in again.
+
+### Added
+
+- **Set-up: the CLI and LLeMbas IDE installed when they are missing.** The palette entry
+  *LLeMbas: set up (CLI and IDE)*, or `llembas-tty-setup` in a shell, says what is missing and
+  asks before installing each, for your user only. It runs each product's own installer from
+  its own release, and only after checking it against the LLeMbas release key. A beta terminal
+  installs the newest betas.
+- **LLeMbas IDE from the terminal**: `Ctrl+Shift+E`, or *LLeMbas: open LLeMbas IDE here*, opens
+  the editor in a new tab in the pane's directory. Option `ide` for its path, key `keys.ide`.
+
 ## 1.0.0-beta.2 — 2026-12-02
 
 ### Changed
