@@ -63,6 +63,10 @@ pub struct Options {
     pub ai_complete: bool,
     /// The path of the LLeMbas CLI; empty when there is none.
     pub cli: String,
+    /// The autocomplete model chosen in the terminal; empty for the engine's own.
+    pub ac_model: String,
+    /// How long the engine is given for a completion; 0 for the default.
+    pub ac_timeout_ms: u64,
     pub history: bool,
     pub history_max: usize,
     pub colors: Colors,
@@ -82,6 +86,8 @@ lazy_static::lazy_static! {
     static ref PRIVATE: Mutex<HashSet<PaneId>> = Mutex::new(HashSet::new());
     /// A word for the person at the cursor's row of a pane, and until when.
     static ref NOTICES: Mutex<HashMap<PaneId, (String, Instant)>> = Mutex::new(HashMap::new());
+    /// A word that stands at the cursor's row of a pane until it is taken away.
+    static ref HINTS: Mutex<HashMap<PaneId, Hint>> = Mutex::new(HashMap::new());
     static ref COMMANDS: Mutex<Option<Commands>> = Mutex::new(None);
     /// Where the command last remembered for a pane stood on its screen.
     static ref REMEMBERED: Mutex<HashMap<PaneId, (StableRowIndex, usize)>> =
@@ -152,6 +158,60 @@ pub fn notice(pane_id: PaneId) -> Option<String> {
         notices.remove(&pane_id);
     }
     live
+}
+
+/// A word that stands at the cursor's row of a pane for as long as what it
+/// says holds: LLeMbas waits for an answer, or a command that LLeMbas placed
+/// at the prompt waits for the person. The layer sets it and takes it away.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hint {
+    pub text: String,
+    /// Drawn dimmed and only where nothing else is: beside what the row
+    /// shows, or on the empty row below. It never covers a cell that shows
+    /// something.
+    pub gentle: bool,
+    /// The pane whose state it tells (the display). When that pane is gone,
+    /// so is the hint.
+    pub source: Option<PaneId>,
+}
+
+/// Set the standing word of a pane, or take it away.
+pub fn set_hint(pane_id: PaneId, hint: Option<Hint>) {
+    let mut hints = HINTS.lock();
+    let same = hints.get(&pane_id) == hint.as_ref();
+    if same {
+        return;
+    }
+    match hint {
+        Some(hint) => {
+            if hints.len() > 256 {
+                hints.clear();
+            }
+            hints.insert(pane_id, hint);
+        }
+        None => {
+            hints.remove(&pane_id);
+        }
+    }
+    drop(hints);
+    changed();
+}
+
+/// The standing word of a pane, while the pane it tells of is there.
+pub fn hint(pane_id: PaneId) -> Option<Hint> {
+    let mut hints = HINTS.lock();
+    let hint = hints.get(&pane_id)?.clone();
+    if let Some(source) = hint.source {
+        let there = match mux::Mux::try_get() {
+            Some(mux) => mux.get_pane(source).is_some(),
+            None => false,
+        };
+        if !there {
+            hints.remove(&pane_id);
+            return None;
+        }
+    }
+    Some(hint)
 }
 
 /// The file of the terminal's own command history: in its own data

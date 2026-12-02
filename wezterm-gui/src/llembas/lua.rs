@@ -61,8 +61,8 @@ fn colors(table: Option<Table>) -> mlua::Result<Colors> {
 pub fn register(lua: &Lua) -> anyhow::Result<()> {
     let module = get_or_create_sub_module(lua, "llembas")?;
 
-    // configure { suggestions =, highlight =, ai_complete =, cli =, history =,
-    //             history_max =, colors = { … } }
+    // configure { suggestions =, highlight =, ai_complete =, cli =, ac_model =,
+    //             ac_timeout_ms =, history =, history_max =, colors = { … } }
     module.set(
         "configure",
         lua.create_function(|_, table: Table| {
@@ -75,11 +75,23 @@ pub fn register(lua: &Lua) -> anyhow::Result<()> {
                     .get::<_, Option<bool>>("ai_complete")?
                     .unwrap_or(false),
                 cli: table.get::<_, Option<String>>("cli")?.unwrap_or_default(),
+                ac_model: table
+                    .get::<_, Option<String>>("ac_model")?
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(128)
+                    .collect(),
+                ac_timeout_ms: table.get::<_, Option<u64>>("ac_timeout_ms")?.unwrap_or(0),
                 history: table.get::<_, Option<bool>>("history")?.unwrap_or(false),
                 history_max: table.get::<_, Option<usize>>("history_max")?.unwrap_or(0),
                 colors: colors(table.get::<_, Option<Table>>("colors")?)?,
             };
-            state::set_options(options);
+            if options != state::options() {
+                // another model, another engine: a line may be asked about again
+                super::complete::forget_answers();
+                state::set_options(options);
+            }
             Ok(())
         })?,
     )?;
@@ -126,6 +138,55 @@ pub fn register(lua: &Lua) -> anyhow::Result<()> {
             .detach();
             Ok(true)
         })?,
+    )?;
+
+    // hint(pane id, text or nil, gentle, source pane id or nil): a word that
+    // stands at the cursor's row of the pane until it is taken away (nil), or
+    // until the pane it tells of (the display) is gone. Drawn, never written.
+    module.set(
+        "hint",
+        lua.create_function(
+            |_,
+             (pane_id, text, gentle, source): (
+                usize,
+                Option<String>,
+                Option<bool>,
+                Option<usize>,
+            )| {
+                let text: String = text
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(200)
+                    .collect();
+                let hint = if text.trim().is_empty() {
+                    None
+                } else {
+                    Some(state::Hint {
+                        text,
+                        gentle: gentle.unwrap_or(false),
+                        source,
+                    })
+                };
+                state::set_hint(pane_id, hint);
+                Mux::notify_from_any_thread(MuxNotification::PaneOutput(pane_id));
+                Ok(true)
+            },
+        )?,
+    )?;
+
+    // complete_status(): the terminal's side of the AI's autocomplete in
+    // words - the engine and the model it would use, the last attempts and
+    // what each gave. Lines of plain text.
+    module.set(
+        "complete_status",
+        lua.create_function(|_, _: ()| Ok(super::complete::status()))?,
+    )?;
+
+    // data_dir(): the terminal's own data directory, the person's alone.
+    module.set(
+        "data_dir",
+        lua.create_function(|_, _: ()| Ok(config::DATA_DIR.to_string_lossy().into_owned()))?,
     )?;
 
     // set_private(pane id, on): a private pane's commands are not remembered

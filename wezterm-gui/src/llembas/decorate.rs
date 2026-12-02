@@ -19,6 +19,7 @@
 //! cells and places the result.
 
 use super::{complete, state};
+use llembas_line::complete::{decide, dir_of_url_path, same_host, Conditions};
 use llembas_line::suggest;
 use llembas_line::tokens::{self, Kind, Role};
 use llembas_line::zone::{self, Zone};
@@ -164,17 +165,10 @@ fn this_host() -> Option<String> {
 
 /// Is `host` (of a pane's directory, as its shell reported it) this machine?
 fn is_this_host(host: &str) -> bool {
-    let host = host.to_lowercase();
     if host.is_empty() || host == "localhost" {
         return true;
     }
-    match this_host() {
-        Some(mine) => {
-            let short = |s: &str| s.split('.').next().unwrap_or("").to_string();
-            mine == host || short(&mine) == short(&host)
-        }
-        None => false,
-    }
+    same_host(host, this_host().as_deref())
 }
 
 /// What can be looked up for a pane whose shell is on this machine: whether a
@@ -197,11 +191,25 @@ impl Lookups {
                 if !is_this_host(url.host_str().unwrap_or("")) {
                     return None;
                 }
-                url.to_file_path().ok()
+                // The shell integration reports `file://<host><directory>`,
+                // and the URL's own "to a file path" refuses every URL that
+                // names a host: so the path is decoded for what it is.
+                dir_of_url_path(url.path()).map(PathBuf::from)
             }
             None => None,
         };
         Some(Lookups { cwd })
+    }
+
+    /// The directory a program started for this pane is given: the pane's
+    /// own, else the person's home.
+    fn dir(&self) -> String {
+        self.cwd
+            .as_ref()
+            .and_then(|cwd| cwd.to_str())
+            .filter(|cwd| cwd.starts_with('/'))
+            .map(|cwd| cwd.to_string())
+            .unwrap_or_else(|| config::HOME_DIR.to_string_lossy().into_owned())
     }
 
     /// A word as a path of this machine; `None` when it cannot be one.
@@ -367,37 +375,40 @@ fn ghost(
     cols: usize,
     plan: &mut Plan,
 ) {
-    if !zone.at_end() {
-        return;
-    }
+    let at_end = zone.at_end();
     let typed = zone.typed();
-    if typed.trim().is_empty() {
-        return;
-    }
     let pane_id = pane.pane_id();
     let mut found: Option<(String, suggest::Source)> = None;
-    if options.suggestions {
+    if at_end && options.suggestions && !typed.trim().is_empty() {
         if let Some(rest) = state::history_suggest(typed) {
             found = Some((rest, suggest::Source::History));
         }
     }
     // LLeMbas is asked only when the history has nothing, never for a private
-    // pane, and only for a shell on this machine.
-    if found.is_none()
-        && options.ai_complete
-        && !options.cli.is_empty()
-        && !state::is_private(pane_id)
-    {
-        if let Some(lookups) = Lookups::for_pane(pane) {
-            let cwd = lookups
-                .cwd
-                .as_ref()
-                .and_then(|cwd| cwd.to_str())
-                .map(|cwd| cwd.to_string());
-            if let Some(rest) = complete::suggestion(pane, typed, &options.cli, cwd) {
-                found = Some((rest, suggest::Source::Ai));
+    // pane, and only for a shell on this machine: `decide` is the one place
+    // that says so, and why not when not.
+    if options.ai_complete {
+        let lookups = Lookups::for_pane(pane);
+        let conditions = Conditions {
+            on: options.ai_complete,
+            engine: !options.cli.is_empty(),
+            private: state::is_private(pane_id),
+            this_machine: lookups.is_some(),
+            at_end,
+            history: found.is_some(),
+        };
+        match (decide(&conditions, typed), lookups) {
+            (Ok(line), Some(lookups)) => {
+                if let Some(rest) = complete::suggestion(pane, line, options, lookups.dir()) {
+                    found = Some((rest, suggest::Source::Ai));
+                }
             }
+            (Err(why), _) => complete::skipped(why),
+            (Ok(_), None) => {}
         }
+    }
+    if !at_end {
+        return;
     }
     let (rest, source) = match found {
         Some(found) => found,
@@ -426,6 +437,47 @@ fn ghost(
     }
     plan.row_mut(cursor.y).texts.push((cursor.x, shown, attr));
     plan.suggestion = Some(rest);
+}
+
+/// A standing word that must cover nothing (a command waits at the prompt):
+/// dimmed, at the right of the cursor's row when all of it fits beside what
+/// the row shows; else on the row below when that row is empty; else cut,
+/// beside what the row shows; else not at all.
+fn place_gentle(
+    text: &str,
+    line: &Line,
+    below: Option<&Line>,
+    row: StableRowIndex,
+    taken: usize,
+    cols: usize,
+    colors: &state::Colors,
+    plan: &mut Plan,
+) {
+    let mut attr = CellAttributes::default();
+    match colors.ghost {
+        Some(color) => {
+            attr.set_foreground(color);
+        }
+        None => {
+            attr.set_intensity(Intensity::Half);
+        }
+    }
+    let wanted = text_width(text);
+    let free = cols.saturating_sub(used_cols(line).max(taken) + 2);
+    let (row, shown) = if free >= wanted {
+        (row, text.to_string())
+    } else if below.map(used_cols) == Some(0) && cols > 2 {
+        (row + 1, suggest::fit(text, cols - 1, &char_width))
+    } else if free >= 12 {
+        (row, suggest::fit(text, free, &char_width))
+    } else {
+        return;
+    };
+    if shown.is_empty() {
+        return;
+    }
+    let col = cols.saturating_sub(text_width(&shown));
+    plan.row_mut(row).texts.push((col, shown, attr));
 }
 
 /// A word from the terminal, at the right of a row.
@@ -466,6 +518,7 @@ fn compute(
     active: bool,
     options: &state::Options,
     notice: Option<String>,
+    hint: Option<state::Hint>,
     cursor: &StableCursorPosition,
     dims: &RenderableDimensions,
 ) -> Option<Plan> {
@@ -475,6 +528,7 @@ fn compute(
     let around = MAX_ROWS as StableRowIndex;
 
     let mut cursor_line: Option<Line> = None;
+    let mut below_line: Option<Line> = None;
     let mut taken = 0;
     if !alt {
         let first = (cursor.y - around).max(dims.scrollback_top);
@@ -502,7 +556,32 @@ fn compute(
             }
             taken = taken.max(cursor.x + 1);
             cursor_line = Some(lines[at].clone());
+            if cursor.y < bottom {
+                below_line = lines.get(at + 1).cloned();
+            }
         }
+    }
+
+    // A word in passing is shown first; the standing word is there again
+    // when its moment is over. A gentle one never covers anything, so in a
+    // full-screen program it is simply not drawn.
+    let (notice, gentle) = match (notice, hint) {
+        (Some(text), _) => (Some(text), None),
+        (None, Some(hint)) if hint.gentle => (None, Some(hint.text)),
+        (None, Some(hint)) => (Some(hint.text), None),
+        (None, None) => (None, None),
+    };
+    if let (Some(text), Some(line)) = (&gentle, &cursor_line) {
+        place_gentle(
+            text,
+            line,
+            below_line.as_ref(),
+            cursor.y,
+            taken,
+            dims.cols,
+            &options.colors,
+            &mut plan,
+        );
     }
 
     if let Some(text) = notice {
@@ -544,7 +623,11 @@ pub fn plan_for(pane: &Arc<dyn Pane>, active: bool) -> Option<Arc<Plan>> {
     let options = state::options();
     let pane_id = pane.pane_id();
     let notice = state::notice(pane_id);
-    if !(options.suggestions || options.highlight || options.ai_complete) && notice.is_none() {
+    let hint = state::hint(pane_id);
+    if !(options.suggestions || options.highlight || options.ai_complete)
+        && notice.is_none()
+        && hint.is_none()
+    {
         return None;
     }
     // The pane itself, never something drawn over it (search, copy mode, the
@@ -570,7 +653,7 @@ pub fn plan_for(pane: &Arc<dyn Pane>, active: bool) -> Option<Arc<Plan>> {
             return plan.clone();
         }
     }
-    let plan = compute(pane, active, &options, notice, &cursor, &dims).map(Arc::new);
+    let plan = compute(pane, active, &options, notice, hint, &cursor, &dims).map(Arc::new);
     let mut plans = PLANS.lock();
     if plans.len() > 256 {
         plans.clear();

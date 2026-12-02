@@ -4,40 +4,24 @@
 //! The line so far goes to `lembas complete --shell …` on its standard
 //! input, off the window's own thread, after a pause in the typing; a request
 //! that is no longer wanted is stopped. What comes back is a model's text: it
-//! is cleaned to one plain line (`llembas_line::suggest`) and only ever
-//! offered, never run.
+//! is cleaned to one plain line and only ever offered, never run.
+//!
+//! Whether a line is asked about, how the engine is run and what is kept of
+//! each attempt for the person is `llembas_line::complete`, which is where
+//! the tests are; this file gives it the pane and the thread.
 
 use super::state;
-use llembas_line::suggest;
+use llembas_line::complete::{self, Log, Outcome, Poll, Request, Skip, Tracker};
 use mux::pane::{CachePolicy, Pane, PaneId};
 use mux::{Mux, MuxNotification};
 use parking_lot::Mutex;
-use std::collections::HashMap;
-use std::io::{Read, Write};
-use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-
-/// The pause in the typing before LLeMbas is asked.
-const PAUSE: Duration = Duration::from_millis(350);
-/// How long an answer is waited for.
-const PATIENCE: Duration = Duration::from_secs(5);
-/// The fewest characters a line must have to be asked about.
-const MIN_CHARS: usize = 3;
-const MAX_BYTES: usize = 2000;
-
-#[derive(Default)]
-struct Ai {
-    next_id: u64,
-    /// The request that is wanted now: the pane, the line, its number.
-    wanted: Option<(PaneId, String, u64)>,
-    /// The last answer for a pane: the line it was for, and the rest (or that
-    /// there was none).
-    answers: HashMap<PaneId, (String, Option<String>)>,
-}
+use std::time::{Duration, Instant, SystemTime};
 
 lazy_static::lazy_static! {
-    static ref AI: Mutex<Ai> = Mutex::new(Ai::default());
+    static ref TRACKER: Mutex<Tracker> = Mutex::new(Tracker::default());
+    /// The last attempts, for "LLeMbas: autocomplete status". In memory only.
+    static ref LOG: Mutex<Log> = Mutex::new(Log::default());
 }
 
 /// The shell of a pane by its name, as `lembas complete --shell` takes it.
@@ -57,124 +41,117 @@ fn shell_of(pane: &Arc<dyn Pane>) -> &'static str {
 }
 
 fn still_wanted(id: u64) -> bool {
-    matches!(&AI.lock().wanted, Some((_, _, wanted)) if *wanted == id)
+    TRACKER.lock().still_wanted(id)
 }
 
-fn finish(id: u64, pane_id: PaneId, typed: String, rest: Option<String>) {
-    let mut ai = AI.lock();
-    if matches!(&ai.wanted, Some((_, _, wanted)) if *wanted == id) {
-        ai.wanted = None;
+fn ask(id: u64, pane_id: PaneId, req: Request) {
+    std::thread::sleep(Duration::from_millis(complete::PAUSE_MS));
+    if !still_wanted(id) {
+        return;
     }
-    if ai.answers.len() > 256 {
-        ai.answers.clear();
+    let at = SystemTime::now();
+    let started = Instant::now();
+    let outcome = complete::run(&req, &|| still_wanted(id));
+    let took = started.elapsed().as_millis() as u64;
+    if outcome == Outcome::Cancelled {
+        // the person typed on: the newer line is asked about instead
+        return;
     }
-    ai.answers.insert(pane_id, (typed, rest));
-    drop(ai);
+    // in the terminal's log (the debug overlay shows it), without the line
+    match &outcome {
+        Outcome::Suggestion(_) | Outcome::Nothing(_) => {
+            log::debug!(
+                "LLeMbas autocomplete: {} after {} ms",
+                if outcome.rest().is_some() {
+                    "a suggestion"
+                } else {
+                    "nothing"
+                },
+                took
+            );
+        }
+        other => log::warn!("LLeMbas autocomplete ({}): {}", req.cli, other.sentence()),
+    }
+    let rest = outcome.rest();
+    LOG.lock().attempt(at, &req.line, took, outcome);
+    TRACKER.lock().finish(id, pane_id, req.line, rest);
     state::changed();
     Mux::notify_from_any_thread(MuxNotification::PaneOutput(pane_id));
 }
 
-fn ask(
-    id: u64,
-    pane_id: PaneId,
-    typed: String,
-    cli: String,
-    shell: &'static str,
-    cwd: Option<String>,
-) {
-    std::thread::sleep(PAUSE);
-    if !still_wanted(id) {
+/// Nothing was asked about the line that is typed now, and why: for the
+/// status.
+pub fn skipped(why: Skip) {
+    // what is true of nearly every line is not worth keeping in place of a
+    // reason that says something
+    if matches!(why, Skip::Off | Skip::Empty | Skip::NotAtEnd) {
         return;
     }
-    let mut command = Command::new(&cli);
-    command.arg("complete").arg("--shell").arg(shell);
-    if let Some(cwd) = &cwd {
-        command.arg("--cwd").arg(cwd);
+    LOG.lock().skip(SystemTime::now(), why);
+}
+
+/// What is on changed (the model, the directory's settings): a line that was
+/// answered may be asked about again.
+pub fn forget_answers() {
+    TRACKER.lock().forget();
+}
+
+/// The terminal's side of the autocomplete in words, for the person.
+pub fn status() -> String {
+    let options = state::options();
+    let mut text = LOG.lock().status(
+        SystemTime::now(),
+        &options.cli,
+        &options.ac_model,
+        options.ac_timeout_ms,
+    );
+    if !options.ai_complete {
+        text = format!(
+            "The terminal is not asking now: AI autocomplete (or AI) is off.\n{}",
+            text
+        );
     }
-    command
-        .arg("--timeout-ms")
-        .arg("2500")
-        .env("LLEMBAS_TTY", config::llembas_tty_version())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(_) => {
-            finish(id, pane_id, typed, None);
-            return;
-        }
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(typed.as_bytes());
-    }
-    let started = Instant::now();
-    let ok = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
-            Ok(None) => {}
-            Err(_) => break false,
-        }
-        let wanted = still_wanted(id);
-        if !wanted || started.elapsed() > PATIENCE {
-            let _ = child.kill();
-            let _ = child.wait();
-            if wanted {
-                finish(id, pane_id, typed, None);
-            }
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    };
-    let mut answer = String::new();
-    if ok {
-        if let Some(out) = child.stdout.take() {
-            let _ = out.take(8192).read_to_string(&mut answer);
-        }
-    }
-    let rest = suggest::clean_completion(&answer, &typed);
-    finish(id, pane_id, typed, rest);
+    text
 }
 
 /// The rest of the line, when LLeMbas has answered for exactly this line.
 /// Otherwise `None`, and LLeMbas is asked (once for a line): when the answer
-/// comes the pane is drawn again.
+/// comes the pane is drawn again. The caller has decided that the line is
+/// asked about (`llembas_line::complete::decide`).
 pub fn suggestion(
     pane: &Arc<dyn Pane>,
     typed: &str,
-    cli: &str,
-    cwd: Option<String>,
+    options: &state::Options,
+    cwd: String,
 ) -> Option<String> {
-    if typed.starts_with(' ') || typed.len() > MAX_BYTES || typed.chars().count() < MIN_CHARS {
-        return None;
-    }
     let pane_id = pane.pane_id();
-    let mut ai = AI.lock();
-    if let Some((line, rest)) = ai.answers.get(&pane_id) {
-        if line == typed {
-            return rest.clone();
-        }
-    }
-    if let Some((p, line, _)) = &ai.wanted {
-        if *p == pane_id && line == typed {
-            return None;
-        }
-    }
-    ai.next_id += 1;
-    let id = ai.next_id;
-    ai.wanted = Some((pane_id, typed.to_string(), id));
-    drop(ai);
-
-    let shell = shell_of(pane);
-    let typed = typed.to_string();
-    let cli = cli.to_string();
+    let id = match TRACKER.lock().poll(pane_id, typed) {
+        Poll::Answer(rest) => return rest,
+        Poll::Waiting => return None,
+        Poll::Start(id) => id,
+    };
+    let req = Request {
+        cli: options.cli.clone(),
+        shell: shell_of(pane).to_string(),
+        cwd,
+        line: typed.to_string(),
+        model: options.ac_model.clone(),
+        timeout_ms: options.ac_timeout_ms,
+        version: config::llembas_tty_version().to_string(),
+    };
     let spawned = std::thread::Builder::new()
         .name("llembas-complete".to_string())
-        .spawn(move || ask(id, pane_id, typed, cli, shell, cwd));
+        .spawn(move || ask(id, pane_id, req));
     if let Err(err) = spawned {
         log::warn!(
             "LLeMbas: could not start a thread to ask for a completion: {:#}",
             err
+        );
+        LOG.lock().attempt(
+            SystemTime::now(),
+            typed,
+            0,
+            Outcome::NotStarted(format!("no thread: {}", err)),
         );
     }
     None
