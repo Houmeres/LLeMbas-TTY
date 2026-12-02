@@ -3,7 +3,7 @@
 What changed in each release of LLeMbas TTY. WezTerm's own changes are in
 `docs/changelog.md`, as upstream keeps them.
 
-## Unreleased
+## 1.0.0-beta.4 — 2026-12-02
 
 ### Changed
 
