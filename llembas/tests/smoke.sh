@@ -96,7 +96,7 @@ if [ "$P" = LLEMBAS_TERM ]; then
   if keys="$(clean "$TERMINAL" show-keys --lua 2>"$work/keys-err.txt")"; then
     expect "built-in configuration binds the ask key" "$keys" "llembas-ask"
     expect "the key for the list of chat models" "$keys" "key = 'M', action = act.EmitEvent 'llembas-model-key'"
-    expect "the key for the list of autocomplete models" "$keys" "key = 'M', action = act.EmitEvent 'llembas-autocomplete-model-key'"
+    expect "the key for the list of autocomplete models" "$keys" "mods = 'ALT\|CTRL', key = 'm', action = act.EmitEvent 'llembas-autocomplete-model-key'"
     expect "the mode key" "$keys" "llembas-mode-next-key"
     expect "the palette chord, which LLeMbas IDE has too" "$keys" "key = 'P', action = act.EmitEvent 'llembas-pass-ctrl-shift-p'"
     expect "the terminal's palette on a chord of its own" "$keys" "key = 'P', action = act.EmitEvent 'llembas-palette'"

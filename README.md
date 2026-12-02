@@ -268,7 +268,8 @@ require('llembas').apply(config, {
     private = { key = 'H', mods = 'CTRL|SHIFT' },
     ide = { key = 'E', mods = 'CTRL|SHIFT' },
     model = { key = 'M', mods = 'CTRL|SHIFT' },      -- the list of chat models
-    ac_model = { key = 'M', mods = 'CTRL|ALT' },     -- the list of autocomplete models
+    ac_model = { key = 'm', mods = 'CTRL|ALT' },     -- the list of autocomplete models (a capital
+                                                     -- letter means the key with Shift)
     mode_next = { key = 'Tab', mods = 'CTRL' },      -- on the ask line: the other mode
     palette = { key = 'P', mods = 'CTRL|SHIFT|ALT' },  -- the terminal's command palette, once more
     ask_screen = false, always = false, new = false, mode = false,

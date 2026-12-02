@@ -120,7 +120,9 @@ function M.defaults()
       private = { key = 'H', mods = 'CTRL|SHIFT' },
       ide = { key = 'E', mods = 'CTRL|SHIFT' },
       model = { key = 'M', mods = 'CTRL|SHIFT' }, -- the list of chat models
-      ac_model = { key = 'M', mods = 'CTRL|ALT' }, -- the list of autocomplete models
+      -- the list of autocomplete models. A small letter: the terminal reads a capital as
+      -- the key with Shift, which this chord does not have
+      ac_model = { key = 'm', mods = 'CTRL|ALT' },
       -- On the ask line: the other mode (manual, auto). Anywhere else the key does what it
       -- did before (Ctrl+Tab: the next tab).
       mode_next = { key = 'Tab', mods = 'CTRL' },
