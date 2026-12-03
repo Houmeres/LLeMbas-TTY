@@ -6,12 +6,14 @@ changes are in `docs/changelog.md`, as upstream keeps them.
 
 ## Unreleased
 
+## 1.0.0-beta.6 — 2026-12-03
+
 ### Renamed: LLeMbas TTY is now LLeMbas TERM
 
 Everything that carried the old name carries the new one. **If you are upgrading, do these
 in order:**
 
-1. **Update the LLeMbas CLI first** — `lembas update`. The terminal needs a CLI that knows
+1. **Update the LLeMbas CLI first** — `lembas update` (2.0.0-beta.21 or newer). The terminal needs a CLI that knows
    it by its new name (the CLI's *terminal contract 4*). With an older CLI the terminal
    says so in words and nothing of LLeMbas works in it but the key that opens the CLI
    itself in a tab.
