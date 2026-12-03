@@ -36,6 +36,7 @@ pub struct ActivateTab {
 
     /// Specify the current pane.
     /// The default is to use the current pane based on the
+    // LLeMbas TERM: the pane variable by its own name (upstream: WEZTERM_PANE)
     /// environment variable LLEMBAS_TERM_PANE.
     ///
     /// The pane is used to figure out which window

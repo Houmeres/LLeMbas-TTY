@@ -30,7 +30,8 @@ mod cli;
     version = llembas_term_long_version()
 )]
 pub struct Opt {
-    /// Skip loading wezterm.lua
+    // LLeMbas TERM: the file it skips is its own
+    /// Skip loading llembas-term.lua (the LLeMbas layer's own defaults are not applied either)
     #[arg(long, short = 'n')]
     skip_config: bool,
 

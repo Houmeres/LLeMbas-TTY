@@ -8,6 +8,7 @@ use wezterm_term::{ScrollbackOrVisibleRowIndex, StableRowIndex};
 pub struct GetText {
     /// Specify the target pane.
     /// The default is to use the current pane based on the
+    // LLeMbas TERM: the pane variable by its own name (upstream: WEZTERM_PANE)
     /// environment variable LLEMBAS_TERM_PANE.
     #[arg(long)]
     pane_id: Option<PaneId>,

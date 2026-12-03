@@ -43,9 +43,10 @@ What is renamed:
   or `~/.llembas-term.lua`), data, cache and the runtime directory.
 - **What a pane sees:** `LLEMBAS_TERM` (the version), `LLEMBAS_TERM_PANE`,
   `LLEMBAS_TERM_EXECUTABLE`, `LLEMBAS_TERM_EXECUTABLE_DIR`, `LLEMBAS_TERM_STATUS_DIR`,
-  `LLEMBAS_TERM_UNIX_SOCKET`, `LLEMBAS_TERM_CONFIG_FILE`, `LLEMBAS_TERM_CONFIG_DIR`,
-  `LLEMBAS_TERM_AUTOCOMPLETE`, `LLEMBAS_TERM_CLI`. No `LLEMBAS_TTY…` is set any more, and one
-  inherited from an old terminal that started this one is dropped.
+  `LLEMBAS_TERM_UNIX_SOCKET`, `LLEMBAS_TERM_CONFIG_FILE`, `LLEMBAS_TERM_CONFIG_DIR`. No
+  `LLEMBAS_TTY…` is set any more, and one inherited from an old terminal that started this
+  one is dropped. (`LLEMBAS_TTY_AUTOCOMPLETE` and `LLEMBAS_TTY_CLI` have no new name: the
+  shell's own autocomplete they were for is gone, below.)
 - **Between the terminal and the engine:** the status directory
   `<runtime directory>/llembas-term/status-<pid>/`, the status record's first line
   `llembas-term-status=1`, the input mark's `llembas-term-input=1`, and the user variable
@@ -95,6 +96,54 @@ What is carried over, once, at the first start of the renamed terminal:
   screen that looks so is left out too. The README lists exactly what is recognised and what
   cannot be (*Secrets on a command line*).
 
+- **What a pane says of its shell no longer decides anything that matters.** A shell
+  reports where it stands both in a file and by a variable of the pane, and the variable can
+  be printed by anything. It could put a command of its choice into your history — to be
+  suggested back to you as if you had run it — and replace the record your own shell keeps.
+  Now the file your shell writes itself, while that shell runs, is the authority: the
+  variable never replaces it, and only it puts a command into the history, lets LLeMbas know
+  your prompt is empty, or says how a command ended. Commands run on another machine over
+  `ssh` are therefore no longer kept in the terminal's history.
+
+- **Suggestions and the AI's autocomplete only at your shell's prompt.** What you type into
+  a program a command started — a database client, a remote session — was coloured, offered
+  suggestions and, with AI autocomplete on, sent for a completion. Now nothing is offered
+  while your shell says a command runs, and the AI is asked only while the program in front
+  of the pane is a shell.
+
+- **Taking a suggestion takes exactly what you saw.** A suggestion too long for the row is
+  taken up to where it was cut, characters that are drawn as nothing (zero-width, the ones
+  that turn text around) are never in a suggestion or the history, and no suggestion is
+  taken while a key you pressed is not on the screen yet.
+
+- **The shell's own autocomplete is gone** (`autocomplete = 'shell'`). It could not know
+  that a pane was made private or that AI was switched off, and went on sending what you
+  typed. The terminal draws the AI's suggestion itself; `'shell'` now turns nothing on, and
+  the log says so.
+
+- **An answer goes to what you were shown.** The keys that allow or deny answered whatever
+  LLeMbas asked at the moment the key arrived. Now a request that changed a moment before
+  is not answered (you are told to read it again), and with a LLeMbas CLI that numbers what
+  it asks the number goes with the answer, so that it cannot be taken for another. A
+  request too long to show says that the rest is in the display.
+
+- **With AI off, the LLeMbas CLI is not started.** It still was, to read your settings and
+  to keep a choice. Now the one thing that starts it with AI off is the AI switch itself;
+  every other choice made then holds until the terminal closes. The README says exactly what
+  still works.
+
+- **A terminal started from a pane of another keeps its own status records.** It used to
+  take over the first terminal's directory, so that each could read the other's shells and
+  input marks. Each terminal now always uses its own.
+
+- **The set-up program refuses to run as root, and refuses a signed release of another
+  version.** A release whose signed `SHA256SUMS` names its product and version must name the
+  one that was asked for, so that an older signed release cannot be passed off as the newest.
+
+- **The packages are built with the least the build needs.** Only the step that publishes a
+  release may write to the repository, and only for a tag, after the build passed; every
+  step of the build is pinned to the exact code it was checked with.
+
 ### Added
 
 - **`Ctrl+Tab` on the ask line switches the mode**, manual ↔ auto. What stands before your
@@ -118,6 +167,40 @@ What is carried over, once, at the first start of the renamed terminal:
   by the built-in configuration and by `apply` unless your own file sets it;
   `kitty_keyboard = false` leaves it off). A program that does not ask gets its keys exactly
   as before.
+
+### Fixed
+
+- **Asking from a full-screen program lost the question.** In an editor or a pager, with
+  nothing of the screen asked about, the terminal handed LLeMbas an empty context, which it
+  refuses: the display did not start and the question was dropped. Now the question goes
+  alone. And when a display cannot start or ends before it took a question, the ask line
+  opens again with your question on it and what LLeMbas said.
+- **The ask line opens at once.** It waited for the LLeMbas CLI to say what model and
+  settings apply, and what you typed meanwhile went to your shell. Now it opens first and
+  the model in front of the question follows.
+- **A question LLeMbas asks you is answered on the ask line** — a number, `n` to skip, or
+  your words. The notice named the allow and deny keys, which do not answer a question.
+- **Each pane follows its own directory's settings.** With two windows in two directories
+  the terminal switched back and forth between their settings every second and asked the AI
+  again each time.
+- **A question asked while the display starts keeps its context**, and context files that
+  were never handed over are removed, at once where the terminal knows of them, else within
+  ten minutes — not only when the next question is asked.
+- **After `lembas update` the terminal sees the new CLI** within a minute, and at once when
+  it had found the old one lacking — no restart needed.
+- **A shell reached with `ssh` inside a pane is named as that machine's** in what goes with
+  a question (with a LLeMbas CLI that reads it), and the display opens in a directory of
+  this machine. The context also says how each command ended, where the shell said so.
+- **Typing is not slowed by slow disks.** Whether a command exists is looked up in a listing
+  of each `PATH` directory, read once a minute, not by a look at the disk for every
+  character; nothing on a network or automounted file system is looked at; the history and
+  the input mark are written by a thread of their own.
+- **A notice of a display that was closed is taken away at once.**
+- Texts: the chat model is called that everywhere (*LLeMbas: choose chat model*); "the
+  LLeMbas CLI's own choice" where it said "the engine's own choice"; a CLI too old to say
+  what it can do is told so with the key that still works (it named a version that was not
+  enough); the message for a part only the window has says that; `--help` names the
+  terminal's own configuration file.
 
 ### Changed
 

@@ -10,6 +10,7 @@ use wezterm_client::client::Client;
 pub struct SplitPane {
     /// Specify the pane that should be split.
     /// The default is to use the current pane based on the
+    // LLeMbas TERM: the pane variable by its own name (upstream: WEZTERM_PANE)
     /// environment variable LLEMBAS_TERM_PANE.
     #[arg(long)]
     pane_id: Option<PaneId>,
