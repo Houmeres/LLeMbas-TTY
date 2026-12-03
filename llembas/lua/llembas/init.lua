@@ -760,6 +760,16 @@ local function has_store(cli)
   return info and core.cli_has(info, 'settings') or false
 end
 
+-- What is known of the CLI without asking it (nil when it was never asked):
+-- with AI off nothing of the engine is started to find out.
+local function known_info(cli)
+  local cached = cli and global('cli_info')['c:' .. cli]
+  if cached and cached.known then
+    return { version = cached.version, contract = cached.contract, has = cached.has }
+  end
+  return nil
+end
+
 -- The file that says the person has chosen something through the terminal
 -- before: in the terminal's own data directory. It is empty.
 local function marker_path()
@@ -1909,7 +1919,13 @@ end
 local function show_settings(window, pane)
   follow(pane, true)
   local cli = M.find_cli()
-  local store = cli and has_store(cli)
+  local store
+  if M.is_on('ai', pane) then
+    store = cli and has_store(cli)
+  else
+    local info = known_info(cli)
+    store = info and core.cli_has(info, 'settings') or false
+  end
   local e = settings_entry(pane)
   local choices = {}
   for _, s in ipairs(core.SETTINGS) do
@@ -1936,7 +1952,7 @@ local function show_settings(window, pane)
 end
 
 local function settings_picked(window, pane, id)
-  if id ~= 'forget' then
+  if id ~= 'forget' or not ai_on(window, pane) then
     return
   end
   local cli = M.find_cli()
@@ -1975,7 +1991,12 @@ local function autocomplete_status(window, pane)
     lines[#lines + 1] = 'This pane is private: nothing of it is sent.'
   end
   local engine = M.find_cli()
-  local engine_info = engine and cli_info(engine)
+  local engine_info
+  if M.is_on('ai', pane) then
+    engine_info = engine and cli_info(engine)
+  else
+    engine_info = known_info(engine)
+  end
   if core.cli_before_contract(engine_info) then
     lines[#lines + 1] = string.format(core.messages.contract_old_short, engine_info.contract, core.CONTRACT)
   end
@@ -2225,7 +2246,13 @@ local function status_changed(window, pane, value)
   local n0 = native()
   if n0 and n0.status then
     local dir = (ai and authority == 'shell') and status_dir() or nil
-    pcall(n0.status, pane:pane_id(), rec.id, rec.seq, rec.state, dir)
+    local shown = rec
+    if authority == 'shell' and rec.state == 'running' and said.state == 'prompt' and said.id ~= rec.id then
+      -- a shell started from the pane's own (over ssh, say) is at its
+      -- prompt: suggestions may be drawn there - nothing more, no mark
+      shown, dir = said, nil
+    end
+    pcall(n0.status, pane:pane_id(), shown.id, shown.seq, shown.state, dir)
   end
   sync_hint(window, pane)
   -- a new prompt of the pane the person is in: its directory may be another
@@ -2510,7 +2537,7 @@ local PALETTE_LEVELLED = {
   { 'LLeMbas: AI autocomplete on/off', 'autocomplete', 'md_auto_fix' },
   { 'LLeMbas: suggestions on/off', 'suggestions', 'md_format_text' },
   { 'LLeMbas: syntax highlighting on/off', 'highlight', 'md_palette_outline' },
-  { 'LLeMbas: choose model', 'model', 'md_brain' },
+  { 'LLeMbas: choose chat model', 'model', 'md_brain' },
   { 'LLeMbas: choose autocomplete model', 'ac_model', 'md_brain' },
   { 'LLeMbas: choose mode', 'mode', 'md_shield_check_outline' },
   { 'LLeMbas: display width', 'width', 'md_arrow_expand_horizontal' },
@@ -2586,7 +2613,7 @@ local function register_events()
     return EV[name .. '_pick' .. (level and ('_' .. level) or '')]
   end
   on_levels('model', function(level)
-    return choose_model('main', pick_event('model', level), level_title('LLeMbas: model', level))
+    return choose_model('main', pick_event('model', level), level_title('LLeMbas: chat model', level))
   end)
   on_levels('model_pick', function(level)
     return model_picked('main', level)

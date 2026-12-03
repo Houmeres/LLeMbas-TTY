@@ -2143,7 +2143,7 @@ end
 function M.setting_shown(key, v)
   local s = M.SETTING[key]
   if v == nil or not s then
-    return s and s.kind == 'model' and "the engine's own choice" or 'not set'
+    return s and s.kind == 'model' and "the LLeMbas CLI's own choice" or 'not set'
   end
   if type(v) == 'boolean' then
     return v and 'on' or 'off'

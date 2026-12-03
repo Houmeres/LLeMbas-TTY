@@ -572,7 +572,7 @@ impl Log {
             format!("engine: {}", engine)
         });
         lines.push(if model.is_empty() {
-            "model: the engine's own choice (none is chosen in the terminal)".to_string()
+            "model: the LLeMbas CLI's own choice (none is chosen in the terminal)".to_string()
         } else {
             format!("model: {}", model)
         });
@@ -858,7 +858,7 @@ mod tests {
         let now = t0 + Duration::from_secs(12);
         let empty = log.status(now, "", "", 0);
         assert!(empty.contains("was not found"), "{}", empty);
-        assert!(empty.contains("the engine's own choice"), "{}", empty);
+        assert!(empty.contains("the LLeMbas CLI's own choice"), "{}", empty);
         assert!(empty.contains("not yet"), "{}", empty);
 
         log.attempt(t0, "git che", 420, Outcome::Suggestion("ckout main".into()));

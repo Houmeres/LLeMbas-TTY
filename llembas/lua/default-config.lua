@@ -1,7 +1,8 @@
 -- LLeMbas TERM: the configuration used when the person has none of their own
 -- ($XDG_CONFIG_HOME/llembas-term/llembas-term.lua or ~/.llembas-term.lua).
--- It is the terminal's defaults with the LLeMbas layer applied. A person's
--- own file starts from the same four lines.
+-- It is the terminal's defaults, a quiet tab bar, and the LLeMbas layer
+-- applied. A person's own file starts from the first two lines and the
+-- last two (README, *Configuration*); the three tab-bar lines are optional.
 local wezterm = require 'wezterm'
 local config = wezterm.config_builder()
 -- A quiet window: no tab bar while there is one tab, and when there are more a plain line of

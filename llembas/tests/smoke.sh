@@ -135,7 +135,7 @@ local config = wezterm.config_builder()
 local n = wezterm.llembas
 local out = { 'module=' .. type(n) }
 if type(n) == 'table' then
-  for _, name in ipairs { 'ask_line', 'ask_active', 'ask_prefix', 'configure', 'notice', 'hint', 'status', 'complete_status', 'data_dir', 'set_private', 'command_ended', 'clear_history' } do
+  for _, name in ipairs { 'ask_line', 'ask_active', 'ask_prefix', 'configure', 'configure_pane', 'notice', 'hint', 'status', 'complete_status', 'data_dir', 'real_path', 'local_dir', 'set_private', 'command_ended', 'clear_history' } do
     out[#out + 1] = name .. '=' .. type(n[name])
   end
   local ok, err = pcall(n.configure, {
@@ -144,6 +144,9 @@ if type(n) == 'table' then
     colors = { ghost = 8, command = '#00ff00', unknown = false },
   })
   out[#out + 1] = 'configure=' .. tostring(ok) .. (ok and '' or (' ' .. tostring(err)))
+  -- what is on in one pane, by its own directory's settings
+  local okp, errp = pcall(n.configure_pane, 3, { suggestions = false, highlight = true, ai_complete = false, ac_model = '', input_mark = false })
+  out[#out + 1] = 'configure_pane=' .. tostring(okp) .. (okp and '' or (' ' .. tostring(errp)))
   local ok2 = pcall(n.set_private, 3, true)
   out[#out + 1] = 'set_private=' .. tostring(ok2)
   -- a word that stands, set and taken away again; the autocomplete in words
@@ -152,6 +155,8 @@ if type(n) == 'table' then
     n.hint(3, nil)
     -- where a pane's shell stands, and that it is no longer followed
     n.status(3, '77.5', 4, 'prompt', wezterm.home_dir)
+    -- known, with no input mark to write
+    n.status(3, '77.5', 5, 'running', nil)
     n.status(3, nil)
   end)
   out[#out + 1] = 'hint=' .. tostring(ok3) .. (ok3 and '' or (' ' .. tostring(err3)))
@@ -174,7 +179,7 @@ return config
 LUA
     native_keys="$(clean "$TERMINAL" show-keys --lua 2>"$work/keys-err.txt")"
     native="$(cat "$work/home/native.txt" 2>/dev/null)"
-    expect "wezterm.llembas is there, with every function the layer uses" "$native" '^module=table ask_line=function ask_active=function ask_prefix=function configure=function notice=function hint=function status=function complete_status=function data_dir=function set_private=function command_ended=function clear_history=function configure=true set_private=true hint=true status=true data_dir=true$'
+    expect "wezterm.llembas is there, with every function the layer uses" "$native" '^module=table ask_line=function ask_active=function ask_prefix=function configure=function configure_pane=function notice=function hint=function status=function complete_status=function data_dir=function real_path=function local_dir=function set_private=function command_ended=function clear_history=function configure=true configure_pane=true set_private=true hint=true status=true data_dir=true$'
     expect "the layer applies over it" "$native_keys" "llembas-ask"
     if [ -e "$work/home/.local/share/llembas-term/command-history" ]; then bad "a command history was written though no command ran"; else ok "no command history is written before a command ran"; fi
     # What the terminal itself kept under its earlier name is carried over once, at the first

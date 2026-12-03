@@ -284,7 +284,9 @@ pub fn register(lua: &Lua) -> anyhow::Result<()> {
                             id,
                             seq,
                             prompt: state_name.as_deref() == Some("prompt"),
-                            dir: dir.filter(|dir| dir.starts_with('/')).map(Into::into),
+                            dir: dir
+                                .filter(|dir| dir.starts_with('/'))
+                                .map(std::path::PathBuf::from),
                         })
                     }
                     _ => None,
