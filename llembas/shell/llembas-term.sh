@@ -6,15 +6,15 @@
 #
 #   [ -n "$LLEMBAS_TERM" ] && . /usr/share/llembas-term/shell/llembas-term.sh
 #
-# It does three things, and only inside LLeMbas TERM, only in an interactive shell:
+# It does two things, and only inside LLeMbas TERM, only in an interactive shell:
 #
 # 1. Semantic zones and the working directory (OSC 133, OSC 7), by WezTerm's
 #    own integration script, shipped beside this file as wezterm.sh. That is
 #    what lets the terminal tell one command and its output from the next.
 #    The WEZTERM_SHELL_SKIP_* variables documented in that file apply.
-# 2. Prompt autocomplete, when it was turned on (`autocomplete = true` in the
-#    LLeMbas layer's options exports LLEMBAS_TERM_AUTOCOMPLETE=1). Off by default.
-# 3. The pane's status record: at every prompt, and when a command starts, a
+#    (Suggestions and the AI's autocomplete are drawn by the terminal itself
+#    on the line these mark; nothing of them runs in the shell.)
+# 2. The pane's status record: at every prompt, and when a command starts, a
 #    few lines that say where this shell stands - at its prompt or running a
 #    command, how the last command ended, when, in which directory. It says
 #    nothing of what the command was. It is how the terminal, and LLeMbas when
@@ -68,16 +68,6 @@ if ! typeset -f __wezterm_semantic_precmd >/dev/null 2>&1; then
   if [ -r "$__llembas_term_dir/wezterm.sh" ]; then
     # shellcheck source=/dev/null
     . "$__llembas_term_dir/wezterm.sh"
-  fi
-fi
-
-if [ "${LLEMBAS_TERM_AUTOCOMPLETE-}" = "1" ]; then
-  if [ -n "${ZSH_NAME-}" ] && [ -r "$__llembas_term_dir/autocomplete.zsh" ]; then
-    # shellcheck source=/dev/null
-    . "$__llembas_term_dir/autocomplete.zsh"
-  elif [ -n "${BASH_VERSION-}" ] && [ -r "$__llembas_term_dir/autocomplete.bash" ]; then
-    # shellcheck source=/dev/null
-    . "$__llembas_term_dir/autocomplete.bash"
   fi
 fi
 

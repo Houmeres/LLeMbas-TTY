@@ -46,8 +46,16 @@ expect "a beta terminal asks for the betas" "$out" "newest beta release of LLeMb
 refuse "--no-ide leaves the IDE out" "$out" "LLeMbas-IDE"
 
 out="$(run "$work/empty" bash "$SETUP")"
-expect "nobody to answer: nothing is installed" "$out" "left out"
+expect "nobody to answer: nothing is installed" "$out" "not installed$"
 if [ -z "$(find "$work/empty" -mindepth 1 | head -n1)" ]; then ok "and nothing is written"; else bad "written without an answer: $(find "$work/empty" -mindepth 1 | head)"; fi
+
+# As root: refused, before anything is looked at (`id` stands in for root here).
+mkdir -p "$work/root/bin" "$work/rootless"
+printf '#!/bin/sh\necho 0\n' >"$work/root/bin/id"
+chmod +x "$work/root/bin/id"
+out="$(env -i PATH="$work/root/bin:/usr/bin:/bin" HOME="$work/rootless" LANG=C.UTF-8 bash "$SETUP" --yes </dev/null 2>&1)"
+expect "it refuses to run as root" "$out" "not as root"
+if [ -z "$(find "$work/rootless" -mindepth 1 | head -n1)" ]; then ok "and writes nothing"; else bad "as root it wrote: $(find "$work/rootless" -mindepth 1 | head)"; fi
 
 # The shell integration's line of the terminal's old name in an rc file: the new line is said,
 # and the file is not touched.
@@ -92,11 +100,27 @@ out="$(run "$work/h3" "${local_forge[@]}" bash "$SETUP" --yes --no-ide)"
 expect "an installer that does not match the signed sums is refused" "$out" "does not match its SHA256SUMS"
 if [ ! -e "$work/h3/ran" ]; then ok "and does not run"; else bad "a changed installer ran"; fi
 
-(cd "$rel" && sha256sum get.sh >SHA256SUMS) && rm -f "$rel/SHA256SUMS.sig"
+# Signed sums of another release, served under this tag (a signed downgrade): refused when the
+# sums name their release.
+(cd "$rel" && { echo '# lembas 9.9.8'; sha256sum get.sh; } >SHA256SUMS) && rm -f "$rel/SHA256SUMS.sig"
+ssh-keygen -Y sign -q -f "$work/key" -n lembas-release "$rel/SHA256SUMS"
+mkdir -p "$work/h5"
+out="$(run "$work/h5" "${local_forge[@]}" bash "$SETUP" --yes --no-ide)"
+expect "signed sums of another release under this tag are refused" "$out" "is of another release \(it says: lembas 9\.9\.8\)"
+if [ ! -e "$work/h5/ran" ]; then ok "and its installer does not run"; else bad "the installer of another release ran"; fi
+
+(cd "$rel" && { echo '# lembas 9.9.9'; sha256sum get.sh; } >SHA256SUMS) && rm -f "$rel/SHA256SUMS.sig"
 ssh-keygen -Y sign -q -f "$work/key" -n lembas-release "$rel/SHA256SUMS"
 out="$(run "$work/h4" "${local_forge[@]}" bash "$SETUP" --yes --no-ide)"
 expect "a signed, matching release is installed" "$out" "LLeMbas CLI v9\.9\.9: signature good, installing"
+refuse "sums that name this release: nothing said of it" "$out" "does not name its release"
 expect "the stable channel takes the release, not the beta beside it" "$(cat "$work/h4/ran" 2>/dev/null)" "^ran with ref=v9\.9\.9$"
+
+(cd "$rel" && sha256sum get.sh >SHA256SUMS) && rm -f "$rel/SHA256SUMS.sig" "$work/h4/ran"
+ssh-keygen -Y sign -q -f "$work/key" -n lembas-release "$rel/SHA256SUMS"
+out="$(run "$work/h4" "${local_forge[@]}" bash "$SETUP" --yes --no-ide)"
+expect "sums that do not name a release yet: installed, and said" "$out" "does not name its release"
+expect "and it ran" "$(cat "$work/h4/ran" 2>/dev/null)" "^ran with ref=v9\.9\.9$"
 
 [ "$failed" -eq 0 ] && echo "setup: all passed"
 exit "$failed"

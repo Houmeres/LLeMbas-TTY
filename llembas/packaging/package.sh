@@ -10,7 +10,7 @@
 #                                   llembas-term-setup (installs the LLeMbas CLI and LLeMbas IDE
 #                                   when they are missing; the package carries neither)
 #   usr/bin/                        links to those four
-#   usr/share/llembas-term/shell/    shell integration: llembas-term.sh, wezterm.sh, autocomplete.*
+#   usr/share/llembas-term/shell/    shell integration: llembas-term.sh, wezterm.sh
 #   usr/share/llembas-term/lua/      the LLeMbas layer's source, to read (the binary has it built in)
 #   usr/share/applications, metainfo, icons/hicolor
 #   usr/share/doc/llembas-term/      licences: ours and WezTerm's (LICENSE.md, licenses/), README,
@@ -47,7 +47,7 @@ done
 install -m755 llembas/setup/llembas-term-setup "$lib/llembas-term-setup"
 ln -s ../lib/llembas-term/llembas-term-setup "$root/usr/bin/llembas-term-setup"
 
-install -m644 llembas/shell/llembas-term.sh llembas/shell/autocomplete.bash llembas/shell/autocomplete.zsh "$share/shell/"
+install -m644 llembas/shell/llembas-term.sh "$share/shell/"
 install -m644 assets/shell-integration/wezterm.sh "$share/shell/wezterm.sh"
 install -m644 llembas/lua/default-config.lua "$share/lua/default-config.lua"
 install -m644 llembas/lua/llembas/init.lua llembas/lua/llembas/core.lua "$share/lua/llembas/"

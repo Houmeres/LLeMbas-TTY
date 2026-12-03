@@ -8,7 +8,9 @@
 # For each one that is not installed it says what it would do and asks. What it then runs is
 # that product's own installer, from that product's own release, and only after checking it:
 # the release's SHA256SUMS must be signed with the LLeMbas release key, and the installer must
-# match SHA256SUMS. Nothing runs as root; nothing that is already installed is touched (each
+# match SHA256SUMS; a SHA256SUMS that names its product and version (a first line
+# `# <product> <version>`) must name the release that was asked for. It refuses to run as root
+# (everything goes into your own home); nothing that is already installed is touched (each
 # product updates itself: `lembas update`, `llembas-ide update`).
 #
 # It changes no file of yours. When ~/.zshrc or ~/.bashrc still has the shell integration's line
@@ -107,9 +109,10 @@ newest() { # slug, channel
   return 1
 }
 
-# A release's installer, checked: SHA256SUMS signed by the release key, the installer in it.
-checked_installer() { # slug, tag, installer file name -> path of the checked file
-  local slug="$1" tag="$2" name="$3" dir base
+# A release's installer, checked: SHA256SUMS signed by the release key, naming this release
+# where it names one, and the installer in it.
+checked_installer() { # slug, tag, installer file name, product -> path of the checked file
+  local slug="$1" tag="$2" name="$3" product="$4" dir base head
   dir="$TMP/$(printf '%s' "$slug-$tag" | tr '/' '-')"
   base="$FORGE/$slug/releases/download/$tag"
   mkdir -p "$dir"
@@ -121,6 +124,17 @@ checked_installer() { # slug, tag, installer file name -> path of the checked fi
   printf '%s %s\n' "$NAMESPACE" "$PUBKEY" >"$dir/allowed"
   ssh-keygen -Y verify -f "$dir/allowed" -I "$NAMESPACE" -n "$NAMESPACE" -s "$dir/SHA256SUMS.sig" <"$dir/SHA256SUMS" >/dev/null 2>&1 ||
     die "SHA256SUMS of $slug $tag is not signed by the LLeMbas release key — nothing installed"
+  # The signature says who made the sums, not which release they are of: a listing that
+  # answered with an older signed release under the newest tag would pass it. A first line
+  # that names the product and version binds them to the tag asked for.
+  head="$(head -n1 "$dir/SHA256SUMS")"
+  case "$head" in
+    '#'*)
+      [ "$head" = "# $product ${tag#v}" ] ||
+        die "SHA256SUMS of $slug $tag is of another release (it says: ${head#\# }) — nothing installed"
+      ;;
+    *) warn "($slug $tag: its SHA256SUMS does not name its release; the signature is checked)" ;;
+  esac
   (cd "$dir" && grep -E "^[0-9a-f]{64}  \*?$name\$" SHA256SUMS | sed 's/  \*/  /' | sha256sum -c --strict --quiet - >/dev/null 2>&1) ||
     die "$name of $slug $tag does not match its SHA256SUMS — nothing installed"
   printf '%s' "$dir/$name"
@@ -140,11 +154,11 @@ setup_cli() {
     return 0
   fi
   ask "Install it now, for this user only?" || {
-    note "left out"
+    note "not installed"
     return 0
   }
   tag="$(newest "$CLI_SLUG" "$chan")" || die "no $chan release of $CLI_SLUG was found (is this machine online?) — nothing installed"
-  installer="$(checked_installer "$CLI_SLUG" "$tag" get.sh)"
+  installer="$(checked_installer "$CLI_SLUG" "$tag" get.sh lembas)"
   note "LLeMbas CLI $tag: signature good, installing"
   LEMBAS_REF="$tag" LEMBAS_CHANNEL="$chan" bash "$installer" || die "the LLeMbas CLI's installer stopped — see above"
 }
@@ -163,11 +177,11 @@ setup_ide() {
     return 0
   fi
   ask "Install it now, for this user only?" || {
-    note "left out"
+    note "not installed"
     return 0
   }
   tag="$(newest "$IDE_SLUG" "$chan")" || die "no $chan release of $IDE_SLUG was found (is this machine online?) — nothing installed"
-  installer="$(checked_installer "$IDE_SLUG" "$tag" install.sh)"
+  installer="$(checked_installer "$IDE_SLUG" "$tag" install.sh llembas-ide)"
   note "LLeMbas IDE $tag: signature good, installing"
   # --no-cli: the CLI is this program's own step above.
   bash "$installer" --version "${tag#v}" --channel "$chan" --no-cli --yes || die "LLeMbas IDE's installer stopped — see above"
@@ -207,7 +221,7 @@ main() {
         shift
         ;;
       -h | --help)
-        sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
         return 0
         ;;
       *) die "unknown option $1 (see --help)" ;;
@@ -215,6 +229,9 @@ main() {
     shift
   done
   case "$(channel)" in stable | beta) ;; *) die "--channel is stable or beta" ;; esac
+  # everything is installed into your own home, and installers are run: never as root
+  [ "$(id -u)" != 0 ] || die "run it as yourself, not as root: it installs for your own user only"
+
   [ "$DRY" = 1 ] || TMP="$(mktemp -d)"
 
   say "LLeMbas TERM set-up ($(channel) releases)"
