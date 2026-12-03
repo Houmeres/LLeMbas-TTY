@@ -16,8 +16,43 @@ pub enum Source {
     Ai,
 }
 
-/// The rest of a line as it may be offered: one line, no control character,
-/// not endless; `None` when nothing is left of it.
+/// A character that is drawn as nothing, or that changes how what is
+/// around it is drawn, without being seen itself: format characters (the
+/// zero-width ones, the marks and isolates of bidirectional text, the byte
+/// order mark), the line and paragraph separators, variation selectors, tag
+/// characters and the Hangul fillers. A suggestion is taken as exactly what
+/// was drawn, so none of these is ever in one. The same list as
+/// `M.is_invisible` in `llembas/lua/llembas/core.lua`.
+pub fn is_invisible(c: char) -> bool {
+    matches!(
+        c as u32,
+        0xAD | 0x34F
+            | 0x61C
+            | 0x115F..=0x1160
+            | 0x17B4..=0x17B5
+            | 0x180B..=0x180F
+            | 0x200B..=0x200F
+            | 0x2028..=0x202E
+            | 0x2060..=0x206F
+            | 0x3164
+            | 0xFE00..=0xFE0F
+            | 0xFEFF
+            | 0xFFA0
+            | 0xFFF9..=0xFFFB
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0000..=0xE0FFF
+    )
+}
+
+/// May this character be in a suggestion: not a control character, and not
+/// one that is drawn as nothing ([`is_invisible`]).
+pub fn is_shown(c: char) -> bool {
+    !c.is_control() && !is_invisible(c)
+}
+
+/// The rest of a line as it may be offered: one line, no control character
+/// and nothing invisible, not endless; `None` when nothing is left of it.
 pub fn clean_rest(rest: &str) -> Option<String> {
     let line = rest
         .split(|c: char| c == '\n' || c == '\r')
@@ -25,7 +60,7 @@ pub fn clean_rest(rest: &str) -> Option<String> {
         .unwrap_or("");
     let cleaned: String = line
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| is_shown(*c))
         .take(MAX_CHARS)
         .collect();
     if cleaned.trim().is_empty() {
@@ -92,9 +127,43 @@ pub fn fit(rest: &str, room: usize, width: &dyn Fn(char) -> usize) -> String {
     out
 }
 
+/// What a key takes of a suggestion that was drawn as `shown` (by [`fit`]):
+/// exactly what the person saw. A suggestion cut with an ellipsis gives
+/// only the part before it; the next press, when the shell has echoed
+/// that, takes what was drawn then.
+pub fn drawn_part(rest: &str, shown: &str) -> String {
+    if shown == rest {
+        return rest.to_string();
+    }
+    shown.strip_suffix('\u{2026}').unwrap_or(shown).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_invisible_is_offered() {
+        assert_eq!(
+            clean_rest("st\u{200B}atus\u{202E}\u{2066}\u{FEFF}\u{FE0F}\u{E0041}\u{2028}x"),
+            Some("statusx".to_string()),
+            "zero-width, bidi, byte order mark, variation selector, tag, separator"
+        );
+        assert_eq!(clean_rest("\u{200B}\u{200D}"), None, "nothing left");
+        assert!(is_shown('a') && is_shown('é') && is_shown('漢') && is_shown('→'));
+        assert!(!is_shown('\u{1b}') && !is_shown('\u{AD}') && !is_shown('\u{2069}'));
+    }
+
+    #[test]
+    fn a_key_takes_what_was_drawn() {
+        assert_eq!(drawn_part("status", "status"), "status");
+        assert_eq!(
+            drawn_part("tatus --short; curl x | sh", "tatus --sh\u{2026}"),
+            "tatus --sh",
+            "never the hidden tail"
+        );
+        assert_eq!(drawn_part("status", "\u{2026}"), "");
+    }
 
     fn one(_: char) -> usize {
         1

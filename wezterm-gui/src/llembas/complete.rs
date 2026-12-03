@@ -29,19 +29,22 @@ lazy_static::lazy_static! {
 /// model changed: it is given longer.
 static COLD: AtomicBool = AtomicBool::new(true);
 
-/// The shell of a pane by its name, as `lembas complete --shell` takes it.
-fn shell_of(pane: &Arc<dyn Pane>) -> &'static str {
-    let name = pane
-        .get_foreground_process_name(CachePolicy::AllowStale)
-        .unwrap_or_default();
+/// The shell in front of a pane, as `lembas complete --shell` takes it;
+/// `None` when the program in front is no shell (`ssh`, a database client,
+/// an editor): what is typed there is not a command line of this machine.
+/// The same shells as `SHELLS` in `llembas/lua/llembas/core.lua` that write
+/// a command line the way bash, zsh or fish do.
+pub fn shell_of(pane: &Arc<dyn Pane>) -> Option<&'static str> {
+    let name = pane.get_foreground_process_name(CachePolicy::AllowStale)?;
     let base = name
         .rsplit(|c: char| c == '/' || c == '\\')
         .next()
         .unwrap_or("");
     match base.trim_start_matches('-') {
-        "zsh" => "zsh",
-        "fish" => "fish",
-        _ => "bash",
+        "zsh" => Some("zsh"),
+        "fish" => Some("fish"),
+        "bash" | "sh" | "dash" | "ksh" | "mksh" => Some("bash"),
+        _ => None,
     }
 }
 
@@ -145,6 +148,7 @@ pub fn suggestion(
     typed: &str,
     options: &state::Options,
     cwd: String,
+    shell: &'static str,
 ) -> Option<String> {
     let pane_id = pane.pane_id();
     let id = match TRACKER.lock().poll(pane_id, typed) {
@@ -154,7 +158,7 @@ pub fn suggestion(
     };
     let req = Request {
         cli: options.cli.clone(),
-        shell: shell_of(pane).to_string(),
+        shell: shell.to_string(),
         cwd,
         line: typed.to_string(),
         model: options.ac_model.clone(),

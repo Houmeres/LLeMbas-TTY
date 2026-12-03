@@ -72,6 +72,12 @@ pub enum Skip {
     Private,
     /// The pane's shell is not on this machine.
     NotThisMachine,
+    /// The pane's shell is not at its prompt (its status record says a
+    /// command runs): what is typed now is that command's, not a command line.
+    NotAtPrompt,
+    /// The program in front of the pane is not a shell (`ssh`, a database
+    /// client, an editor): its input is not a command line of this machine.
+    NotAShell,
     /// The cursor is not at the end of the line.
     NotAtEnd,
     /// Nothing is typed.
@@ -98,6 +104,8 @@ impl Skip {
             Skip::NotThisMachine => {
                 "the pane's shell is not on this machine (another domain, or its directory names another host)"
             }
+            Skip::NotAtPrompt => "the shell was not at its prompt (a command was running)",
+            Skip::NotAShell => "the program in front of the pane is not a shell",
             Skip::NotAtEnd => "the cursor was not at the end of the line",
             Skip::Empty => "nothing was typed",
             Skip::LeadingSpace => "the line starts with a space",
@@ -123,6 +131,11 @@ pub struct Conditions {
     pub at_end: bool,
     /// The terminal's own history has a suggestion for the line.
     pub history: bool,
+    /// The pane's shell is at its prompt, as its status record says (or
+    /// there is no record: a shell integration without that part).
+    pub at_prompt: bool,
+    /// The program in front of the pane is a shell.
+    pub shell: bool,
 }
 
 /// Is LLeMbas asked about this line? `Ok` with the line as it is asked, or
@@ -137,6 +150,12 @@ pub fn decide<'a>(c: &Conditions, typed: &'a str) -> Result<&'a str, Skip> {
     }
     if c.private {
         return Err(Skip::Private);
+    }
+    if !c.at_prompt {
+        return Err(Skip::NotAtPrompt);
+    }
+    if !c.shell {
+        return Err(Skip::NotAShell);
     }
     if !c.at_end {
         return Err(Skip::NotAtEnd);
@@ -395,6 +414,7 @@ fn read_some(source: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Rec
 /// engine reads to its end). `LLEMBAS_TERM` is set, as in every pane. What
 /// the engine writes to its standard error is kept: it is the sentence that
 /// says why there is no suggestion.
+#[cfg(test)]
 pub fn run(req: &Request, wanted: &dyn Fn() -> bool) -> Outcome {
     run_said(req, wanted).0
 }
@@ -537,13 +557,9 @@ impl Log {
         self.skipped = Some((at, why));
     }
 
+    #[cfg(test)]
     pub fn attempts(&self) -> impl Iterator<Item = &Attempt> {
         self.attempts.iter()
-    }
-
-    pub fn clear(&mut self) {
-        self.attempts.clear();
-        self.skipped = None;
     }
 
     /// What the terminal's side of the autocomplete knows, in words: the
@@ -608,6 +624,8 @@ mod tests {
             this_machine: true,
             at_end: true,
             history: false,
+            at_prompt: true,
+            shell: true,
         }
     }
 
@@ -679,6 +697,8 @@ mod tests {
         assert_eq!(with(&|c| c.at_end = false), Err(Skip::NotAtEnd));
         assert_eq!(with(&|c| c.history = true), Err(Skip::History));
         assert_eq!(with(&|c| c.this_machine = false), Err(Skip::NotThisMachine));
+        assert_eq!(with(&|c| c.at_prompt = false), Err(Skip::NotAtPrompt));
+        assert_eq!(with(&|c| c.shell = false), Err(Skip::NotAShell));
         // the switch is looked at first: with it off nothing else is said
         let off = Conditions {
             on: false,
@@ -687,6 +707,8 @@ mod tests {
             this_machine: false,
             at_end: false,
             history: true,
+            at_prompt: false,
+            shell: false,
         };
         assert_eq!(decide(&off, ""), Err(Skip::Off));
         // every reason has its sentence
@@ -695,6 +717,8 @@ mod tests {
             Skip::NoEngine,
             Skip::Private,
             Skip::NotThisMachine,
+            Skip::NotAtPrompt,
+            Skip::NotAShell,
             Skip::NotAtEnd,
             Skip::Empty,
             Skip::LeadingSpace,

@@ -17,8 +17,10 @@
 -- remembered by its id, and nothing is ever written to any other pane - nor
 -- to that one once the engine is no longer the program in front of it.
 -- Variables a pane sets are shown (sanitised), never obeyed.
--- With AI switched off (the `ai` option, and a key at any moment) every key
--- of the layer but the switch does nothing.
+-- With AI switched off (the `ai` option, and a key at any moment) no key of
+-- the layer reaches the engine, and no process of it is started - but one:
+-- pressing the switch itself has the CLI keep that choice (README, *AI on
+-- and off*, says exactly what still works).
 --
 -- LLeMbas itself is the LLeMbas CLI, the engine behind the terminal. The
 -- person asks at their own prompt (the ask line, drawn by the terminal in
@@ -139,11 +141,21 @@ local function option_default(key)
   return opts[key] == true
 end
 
--- The settings of the directory that applies now, as the engine's store gave
--- them (core.settings_entry); nil until they were read, and with a CLI that
--- has no store.
-local function settings_entry()
-  local cwd = global('settings_now').cwd
+-- defined below (Panes); the settings of a pane are those of its directory
+local local_cwd
+
+-- The settings of a directory as the engine's store gave them
+-- (core.settings_entry): of the pane's own directory when a pane is given,
+-- else of the directory followed last (what the terminal's part is told
+-- when no pane is in question). nil until they were read, and with a CLI
+-- that has no store.
+local function settings_entry(pane)
+  local cwd
+  if pane then
+    cwd = local_cwd(pane)
+  else
+    cwd = global('settings_now').cwd
+  end
   if type(cwd) ~= 'string' or cwd == '' then
     return nil
   end
@@ -154,14 +166,17 @@ local function settings_entry()
   return nil
 end
 
--- A setting as it applies now, and where it comes from:
+-- A setting as it applies in `pane` (or, without one, in the directory
+-- followed last), and where it comes from:
 --   what the person chose in the terminal and the store kept, for this
 --   directory ('directory') or for the machine ('global');
---   else what they chose in this run of the terminal ('session': a CLI
---   without a store, or one that refused);
+--   else, for a directory not read yet, what the store keeps for the
+--   machine as far as it was seen ('global');
+--   else what they chose in this run of the terminal ('session': AI off,
+--   a CLI without a store, or one that refused);
 --   else the options ('config').
-function M.value(key)
-  local e = settings_entry()
+function M.value(key, pane)
+  local e = settings_entry(pane)
   if e then
     local from = e['f_' .. key]
     if from == 'global' or from == 'directory' then
@@ -175,11 +190,17 @@ function M.value(key)
   if chosen ~= nil then
     return chosen, 'session'
   end
+  if not e then
+    local machine = global('settings_global')['k_' .. key]
+    if machine ~= nil then
+      return machine, 'global'
+    end
+  end
   return option_default(key), 'config'
 end
 
-function M.is_on(name)
-  return M.value(name) == true
+function M.is_on(name, pane)
+  return M.value(name, pane) == true
 end
 
 -- The part of the terminal itself that draws on a pane (the ask line, the
@@ -254,6 +275,8 @@ local function push_native()
     return
   end
   local ai = M.is_on 'ai'
+  local debug = M.engine_explains()
+  global('settings_now').debug = debug
   pcall(n.configure, {
     suggestions = M.is_on 'suggestions',
     highlight = M.is_on 'highlight',
@@ -265,13 +288,31 @@ local function push_native()
     ac_timeout_ms = opts.autocomplete_timeout_ms,
     -- an engine of contract 3 says each of its decisions when asked (--debug);
     -- known only once the CLI was asked what it can do, which is never done here
-    ac_debug = M.engine_explains(),
+    ac_debug = debug,
     -- the input mark of each pane whose shell reports where it stands: by it
     -- LLeMbas knows that a prompt is empty before it places a command there
     input_mark = ai,
     history = opts.history.enabled,
     history_max = opts.history.max,
     colors = opts.colors,
+  })
+end
+
+-- Tell the terminal's own part what is on in one pane: the settings of
+-- that pane's own directory, which win over what push_native said for
+-- every pane. Two windows in two directories each keep their own.
+local function push_pane(pane)
+  local n = native()
+  if not (n and n.configure_pane) or not pane then
+    return
+  end
+  local ai = M.is_on('ai', pane)
+  pcall(n.configure_pane, pane:pane_id(), {
+    suggestions = M.is_on('suggestions', pane),
+    highlight = M.is_on('highlight', pane),
+    ai_complete = ai and M.is_on('autocomplete', pane),
+    ac_model = M.value('autocomplete_model', pane) or '',
+    input_mark = ai,
   })
 end
 
@@ -318,7 +359,7 @@ end
 
 -- AI on? When it is off the person is told once, and then the keys are quiet.
 local function ai_on(window, pane)
-  if M.is_on 'ai' then
+  if M.is_on('ai', pane) then
     return true
   end
   local told = global('told')
@@ -354,13 +395,25 @@ local function json_decode(text)
   return nil
 end
 
--- What this CLI says of itself, asked once per CLI path at the first thing
--- that needs it (never at startup): core.cli_info's table, or false for a CLI
--- that does not say (then `version` is what `--version` printed).
-local function cli_info(cli)
+-- How long what a CLI said of itself is taken as it is: after `lembas
+-- update` the terminal learns of the new one within this time.
+local CLI_INFO_SECONDS = 60
+
+-- What this CLI says of itself, asked at the first thing that needs it
+-- (never at startup), and again once it is a minute old: core.cli_info's
+-- table, or false for a CLI that does not say (then `version` is what
+-- `--version` printed). `recheck`: the answer kept lacks what is needed -
+-- ask again now (at most every few seconds), the CLI may have been updated.
+local function cli_info(cli, recheck)
   local cache = global('cli_info')
   local key = 'c:' .. cli
   local cached = cache[key]
+  if cached ~= nil then
+    local age = os.time() - (type(cached.at) == 'number' and cached.at or 0)
+    if age >= CLI_INFO_SECONDS or (recheck and age >= 3) then
+      cached = nil
+    end
+  end
   if cached == nil then
     local info
     local ok, stdout = wezterm.run_child_process(core.version_json_args(cli))
@@ -373,6 +426,7 @@ local function cli_info(cli)
       local ok2, plain = wezterm.run_child_process { cli, '--version' }
       cached = { known = false, version = ok2 and core.one_line(plain or '', 64) or '' }
     end
+    cached.at = os.time()
     cache[key] = cached
     cached = cache[key]
   end
@@ -386,6 +440,10 @@ end
 -- is no falling back to the CLI's own interface in a split.
 local function cli_has_display(window, pane, cli)
   local info, version = cli_info(cli)
+  if not (info and core.cli_has(info, 'display')) then
+    -- updated since it was asked? (said once to run `lembas update`)
+    info, version = cli_info(cli, true)
+  end
   if info and core.cli_has(info, 'display') then
     return true
   end
@@ -404,8 +462,8 @@ local function cli_has_display(window, pane, cli)
     )
     return false
   end
-  if not info and core.cli_supports_terminal(version) == false then
-    tell(window, pane, string.format(core.messages.cli_too_old, version, core.MIN_CLI_VERSION))
+  if not info then
+    tell(window, pane, string.format(core.messages.cli_too_old, version ~= '' and version or '?', key_name('cli', 'LLeMbas: open the CLI')))
     return false
   end
   tell(
@@ -496,8 +554,39 @@ local SEEN_SECONDS = 5
 -- A display just started may not have its engine under it yet.
 local START_SECONDS = 2
 
-local function forget_display(tab_id, id, still_there)
+-- A question that waited for a display which then ended before it took it
+-- is given back to the person: the ask line opens again with it, and says
+-- why (update_status, below). `why` is the last thing the display said.
+local function give_back_pending(id, why)
+  local key = pane_key(id)
+  local text = global('pending_text')[key]
+  local at = global('pending_at')[key]
+  local path = global('pending_path')[key]
+  if type(path) == 'string' and path ~= '' then
+    os.remove(path)
+  end
+  global('pending_text')[key] = nil
+  global('pending_at')[key] = nil
+  global('pending_path')[key] = nil
+  local person = global('display_for')['d' .. tostring(id)]
+  if type(text) == 'string' and text ~= '' and type(person) == 'number' and type(at) == 'number' then
+    local back = global('give_back')
+    back[pane_key(person)] = text
+    back[pane_key(person) .. '_why'] = why or ''
+    back[pane_key(person) .. '_screen'] = global('pending_screen')[key] == true
+  end
+  global('pending_screen')[key] = nil
+end
+
+local function forget_display(tab_id, id, still_there, why)
   local dkey = 'd' .. tostring(id)
+  give_back_pending(id, why)
+  -- the context file it was started with, if it never read it
+  local ctx = global('display_context')[dkey]
+  if type(ctx) == 'string' and ctx ~= '' then
+    os.remove(ctx)
+  end
+  global('display_context')[dkey] = nil
   global('display')['t' .. tostring(tab_id)] = nil
   global('display_args')[dkey] = nil
   global('display_cli')[dkey] = nil
@@ -574,7 +663,13 @@ local function display_of(pane, now)
   if now or type(seen[dkey]) ~= 'number' or os.time() - seen[dkey] >= SEEN_SECONDS then
     local runs = display_runs(display)
     if runs == false then
-      forget_display(tab_id, id, true)
+      -- what it said last, before the line the layer's own holding shell adds
+      local why = ''
+      pcall(function()
+        local text = display:get_lines_as_text()
+        why = core.last_line((text or ''):gsub('\n%[LLeMbas ended[^\n]*', ''))
+      end)
+      forget_display(tab_id, id, true, why)
       return nil
     end
     if runs == true then
@@ -613,9 +708,17 @@ end
 
 -- The pane's directory when it is a directory of this machine: a shell
 -- reached over SSH inside a local pane reports its own, which says nothing here.
-local function local_cwd(pane)
+local_cwd = function(pane)
   if not is_local(pane) then
     return nil
+  end
+  -- the terminal's own answer, the one its drawing goes by too
+  local n = native()
+  if n and n.local_dir then
+    local ok, dir = pcall(n.local_dir, pane)
+    if ok then
+      return type(dir) == 'string' and dir:sub(1, 1) == '/' and dir or nil
+    end
   end
   local ok, value = pcall(function()
     return pane:get_current_working_dir()
@@ -708,6 +811,18 @@ local function read_settings(cli, cwd)
   local e = ok and type(stdout) == 'string' and core.settings_entry(json_decode(stdout)) or nil
   if not e then
     e = { failed = true }
+  else
+    -- what the store keeps for the whole machine, as far as this answer
+    -- shows it: it applies in a directory that was not read yet
+    local machine = global('settings_global')
+    for _, s in ipairs(core.SETTINGS) do
+      local from = e['f_' .. s.key]
+      if from == 'global' then
+        machine['k_' .. s.key] = e['v_' .. s.key]
+      elseif from == 'default' then
+        machine['k_' .. s.key] = nil
+      end
+    end
   end
   e.at = os.time()
   local now = global('settings_now')
@@ -722,24 +837,29 @@ end
 
 -- Make the settings of the pane's directory the ones that apply: read them
 -- when they are not known or old (or `force`), and tell the terminal's own
--- part. Called when the active pane or its directory changes, and at every
--- key of LLeMbas; it returns at once when nothing is new.
-local function follow(pane, force)
-  if not pane or not settings_awake() then
+-- part, for that pane. Called when the active pane or its directory
+-- changes, and at every key of LLeMbas; it returns at once when nothing is
+-- new. With AI off in that pane nothing is read - reading starts the
+-- engine - unless `even_off` (the AI switch itself was just pressed).
+local function follow(pane, force, even_off)
+  if not pane then
+    return
+  end
+  if not settings_awake() then
+    push_pane(pane)
     return
   end
   local cwd = local_cwd(pane)
   if not cwd then
+    push_pane(pane)
     return
   end
   local now = global('settings_now')
   local cached = global('settings_cache')[cwd]
   local fresh = cached and type(cached.at) == 'number' and os.time() - cached.at < SETTINGS_SECONDS
-  if fresh and not force then
-    if now.cwd ~= cwd then
-      now.cwd = cwd
-      push_native()
-    end
+  if (fresh and not force) or not (even_off or M.is_on('ai', pane)) then
+    now.cwd = cwd
+    push_pane(pane)
     return
   end
   -- one reading at a time; a reading that never came back is given up on
@@ -762,7 +882,11 @@ local function follow(pane, force)
     global('settings_cache')[cwd] = { failed = true, at = os.time() }
   end
   now.cwd = cwd
-  push_native()
+  if M.engine_explains() ~= now.debug then
+    -- learnt now what the engine can say of its decisions
+    push_native()
+  end
+  push_pane(pane)
 end
 
 -- Keep what the person chose. level: 'here' (the pane's directory),
@@ -771,10 +895,19 @@ end
 -- about it (where it was kept).
 local function remember(pane, key, value, level)
   local choice = global('choice')
+  -- With AI off the engine is not started to keep a choice (it holds until
+  -- the terminal closes) - but for the AI switch itself.
+  if key ~= 'ai' and not M.is_on('ai', pane) then
+    choice['k_' .. key] = value
+    push_native()
+    push_pane(pane)
+    return core.messages.kept_session
+  end
   local cli = M.find_cli()
   if not (cli and has_store(cli)) then
     choice['k_' .. key] = value
     push_native()
+    push_pane(pane)
     local told = global('told')
     if cli and not told.remember then
       told.remember = true
@@ -805,32 +938,43 @@ local function remember(pane, key, value, level)
   if not ok then
     choice['k_' .. key] = value
     push_native()
+    push_pane(pane)
     return core.messages.remember_failed
   end
   mark_chosen()
   -- our own writing: what was known of every directory is old now
   wezterm.GLOBAL.llembas_settings_cache = {}
+  wezterm.GLOBAL.llembas_settings_global = {}
   global('settings_now').n = 0
   if cwd then
     -- what was chosen for this run only no longer stands in the store's way
     choice['k_' .. key] = nil
-    follow(pane, true)
+    follow(pane, true, key == 'ai')
   else
     -- a pane whose directory is not this machine's: the store is not read
     -- for it, so the choice holds here as chosen
     choice['k_' .. key] = value
   end
   push_native()
+  push_pane(pane)
   return level == 'here' and core.messages.kept_here or core.messages.kept_everywhere
 end
 
--- Where the panes' status records of this run of the terminal are.
-local function status_dir()
-  local explicit = os.getenv 'LLEMBAS_TERM_STATUS_DIR'
-  if type(explicit) == 'string' and explicit:sub(1, 1) == '/' then
-    return explicit
+-- The environment as the status directory is found from, without the one
+-- variable that names it: a terminal started from a pane of another has
+-- that one's in its own environment, and must not share its records. Every
+-- pane of this terminal is given this terminal's own (apply, below).
+local function getenv_own(name)
+  if name == 'LLEMBAS_TERM_STATUS_DIR' then
+    return nil
   end
-  local base = core.status_dir(os.getenv, wezterm.home_dir)
+  return os.getenv(name)
+end
+
+-- Where the panes' status records of this run of the terminal are: always
+-- this process's own directory.
+local function status_dir()
+  local base = core.status_dir(getenv_own, wezterm.home_dir)
   local pid
   pcall(function()
     pid = wezterm.procinfo.pid()
@@ -841,7 +985,7 @@ end
 -- Records of terminals that are gone: their directories are removed (the
 -- records in them, then the directory), when a display is about to start.
 sweep_status = function()
-  local base = core.status_dir(os.getenv, wezterm.home_dir)
+  local base = core.status_dir(getenv_own, wezterm.home_dir)
   if not base or is_windows() then
     return
   end
@@ -870,8 +1014,8 @@ sweep_status = function()
 end
 
 -- The mode a display is started in: what the person last chose, else the option.
-local function wanted_mode()
-  local chosen = M.value 'mode'
+local function wanted_mode(pane)
+  local chosen = M.value('mode', pane)
   if core.MODES[chosen] then
     return chosen
   end
@@ -895,9 +1039,9 @@ local function start_display(window, pane, cli, context_path)
     window = core.window_id(seeds.seed, id),
     pane = pane:pane_id(),
     context = context_path,
-    mode = wanted_mode(),
+    mode = wanted_mode(pane),
     -- the chat model chosen in the terminal; none: the engine's own choice
-    model = M.value 'main_model',
+    model = M.value('main_model', pane),
     new = fresh[tkey] == true,
   })
   fresh[tkey] = false
@@ -915,12 +1059,15 @@ local function start_display(window, pane, cli, context_path)
   local started = is_windows() and args or core.held(args)
   local display = pane:split {
     direction = 'Right',
-    size = core.setting_value('display_width', M.value 'display_width') or opts.display.width,
+    size = core.setting_value('display_width', M.value('display_width', pane)) or opts.display.width,
     args = started,
-    cwd = pane_cwd(pane),
+    -- a directory of this machine: a pane's shell reached over SSH reports
+    -- one of another machine, which the context names as such (its host)
+    cwd = local_cwd(pane) or wezterm.home_dir,
   }
   if display then
     local dkey = 'd' .. tostring(display:pane_id())
+    global('display_context')[dkey] = context_path or ''
     global('display')[tkey] = display:pane_id()
     global('display_args')[dkey] = core.join_args(started)
     global('display_cli')[dkey] = cli
@@ -950,14 +1097,22 @@ local function write_display(window, pane, display, sure, bytes)
 end
 
 -- A question for a display that is still starting: it is sent when the pane
--- first says that it is idle (user-var-changed, below), and dropped after a
--- minute.
+-- first says that it is idle (user-var-changed, below), with the context
+-- file gathered for it; dropped after a minute, and its file with it. A
+-- display that ends before it is idle gives the question back.
 local PENDING_SECONDS = 60
 
-local function send_when_ready(pane, text)
+local function send_when_ready(pane, text, path, screen)
   local key = pane_key(pane:pane_id())
+  local old = global('pending_path')[key]
+  if type(old) == 'string' and old ~= '' and old ~= path then
+    -- only the newest question waits: the context of the one before goes
+    os.remove(old)
+  end
   global('pending_at')[key] = os.time()
   global('pending_text')[key] = text
+  global('pending_path')[key] = path or ''
+  global('pending_screen')[key] = screen == true
 end
 
 -- The display said that it is idle: the question that waited for it is sent.
@@ -975,11 +1130,21 @@ local function deliver_pending(window, pane)
     return
   end
   texts[key] = ''
+  local path = global('pending_path')[key]
+  global('pending_path')[key] = nil
+  if type(path) ~= 'string' or path == '' then
+    path = nil
+  end
   local at = global('pending_at')[key]
   if type(at) ~= 'number' or os.time() - at > PENDING_SECONDS then
+    if path then
+      os.remove(path)
+    end
     return
   end
-  write_display(window, pane, display, sure, core.ask_bytes(text))
+  if not write_display(window, pane, display, sure, core.ask_bytes(text, path)) and path then
+    os.remove(path)
+  end
 end
 
 ----------------------------------------------------------------------------
@@ -1030,10 +1195,73 @@ local function sweep(dir, now)
   end
 end
 
--- What the pane shows, as the table of the context file; or nil and why not.
+-- Context files left behind (a question that was never sent, a display that
+-- never read its file) are removed once they are ten minutes old: looked
+-- for at the first status update of a run, then at most once a minute
+-- while this run has written any.
+local SWEEP_SECONDS = 60
+local function sweep_contexts()
+  local g = global('context_files')
+  local now = os.time()
+  if g.swept and (not g.written or now - g.swept < SWEEP_SECONDS) then
+    return
+  end
+  g.swept = now
+  sweep(runtime_dir(), now)
+end
+
+-- The machine a pane's shell is on, by what it reported (OSC 7), when that
+-- is another machine than this one (a shell reached over SSH inside a
+-- local pane); nil for this machine or when it is not known.
+local function remote_host(pane)
+  local ok, value = pcall(function()
+    return pane:get_current_working_dir()
+  end)
+  if not ok or value == nil then
+    return nil
+  end
+  local host
+  if type(value) == 'string' then
+    host = value:match('^file://([^/]*)/')
+  else
+    pcall(function()
+      host = value.host
+    end)
+  end
+  if type(host) ~= 'string' or host == '' then
+    return nil
+  end
+  local mine
+  pcall(function()
+    mine = wezterm.hostname()
+  end)
+  if core.same_host(host, mine) then
+    return nil
+  end
+  return core.one_line(host, 255)
+end
+
+-- What the pane's own shell said of a command block (its status records,
+-- kept in status_changed): the seq of the prompt it was typed at, and how
+-- it ended.
+local function block_known(pane)
+  local pk = pane_key(pane:pane_id())
+  local seqs, exits = global('block_seq'), global('block_exit')
+  return function(zone)
+    local seq = seqs[pk .. ':' .. tostring(zone.start_y)]
+    if type(seq) ~= 'number' then
+      return nil, nil
+    end
+    return seq, exits[pk .. ':' .. tostring(seq)]
+  end
+end
+
+-- What the pane shows, as the table of the context file; or nil and why not
+-- ('off', 'private', 'password', 'empty': nothing to send).
 --   explicit_screen: the person asked about the screen itself, so the visible
 --   screen is taken even from a full-screen program.
-function M.gather_context(pane, explicit_screen)
+--   v2: the engine reads version 2 (the shell's host, each block's seq).
+function M.gather_context(pane, explicit_screen, v2)
   if not opts.context.enabled then
     return nil, 'off'
   end
@@ -1061,7 +1289,7 @@ function M.gather_context(pane, explicit_screen)
   else
     blocks = core.blocks_from_zones(pane:get_semantic_zones(), function(zone)
       return pane:get_text_from_semantic_zone(zone)
-    end, limits)
+    end, limits, block_known(pane))
     want_screen = #blocks == 0
   end
   if want_screen then
@@ -1077,10 +1305,14 @@ function M.gather_context(pane, explicit_screen)
     shell = core.shell_name(program)
   end
 
+  -- a full-screen program, its screen not asked about: nothing at all, and
+  -- the question goes alone (core.context says 'empty')
   return core.context {
+    version = v2 and core.CONTEXT_VERSION_2 or core.CONTEXT_VERSION,
     pane = pane:pane_id(),
     cwd = pane_cwd(pane),
     shell = shell,
+    host = remote_host(pane),
     blocks = blocks,
     screen = screen,
   }
@@ -1124,11 +1356,46 @@ local function write_context(ctx)
   if not ok then
     return nil, err
   end
+  global('context_files').written = true
   return path
 end
 
 ----------------------------------------------------------------------------
 -- Ask the model
+
+-- How long what the display asks must have stood unchanged before a key
+-- answers it, where the engine does not number what it asks: an answer is
+-- for what the person read, not for what replaced it a moment before.
+local ASK_SETTLE_SECONDS = 2
+
+-- What the display of this tab asks now was seen (its lembas_ask changed):
+-- kept with the moment, for asked_settled.
+local function note_ask(display, value)
+  local dkey = 'd' .. tostring(display:pane_id())
+  local asked = core.parse_ask(value)
+  global('ask_raw')[dkey] = asked and asked.raw or ''
+  global('ask_seen')[dkey] = os.time()
+end
+
+-- May an answer be given to `asked` (what the display asks now)? With a
+-- number from the engine, yes: it goes with the answer, and the engine
+-- refuses it for anything else. Without one: only when it is what stood
+-- there for a moment already.
+local function asked_settled(display, asked)
+  if asked.id then
+    return true
+  end
+  local dkey = 'd' .. tostring(display:pane_id())
+  local raw, seen = global('ask_raw')[dkey], global('ask_seen')[dkey]
+  if raw == nil then
+    -- not seen change since the layer was loaded: what stands is what was there
+    return true
+  end
+  return raw == asked.raw and type(seen) == 'number' and os.time() - seen >= ASK_SETTLE_SECONDS
+end
+
+-- The ask line again, with the question in it and why it came back.
+local give_back
 
 local function ask(window, pane, line, explicit_screen)
   local question = core.question_text(line or '')
@@ -1160,9 +1427,20 @@ local function ask(window, pane, line, explicit_screen)
   end
 
   local display, session, sure = display_of(pane, true)
-  if session and session.state == 'asking' and session.ask and session.ask.kind == 'placed' then
+  local asked = session and session.state == 'asking' and session.ask or nil
+  if asked and asked.kind == 'placed' then
     -- the turn waits for what they do with the command at their prompt
     say(window, pane, core.messages.placed_first)
+    return
+  end
+  if asked and asked.kind == 'question' then
+    -- what is typed on the ask line answers the question card: a number of
+    -- its options, n to skip it, or words
+    if not asked_settled(display, asked) then
+      say(window, pane, core.messages.ask_changed)
+      return
+    end
+    write_display(window, pane, display, sure, core.question_answer(question) or core.ask_bytes(question))
     return
   end
   if session and session.state == 'asking' then
@@ -1179,7 +1457,8 @@ local function ask(window, pane, line, explicit_screen)
 
   local path
   if not from_display then
-    local ctx, why = M.gather_context(pane, explicit_screen)
+    local info = cli_info(cli)
+    local ctx, why = M.gather_context(pane, explicit_screen, info and core.cli_has(info, 'context2'))
     if ctx then
       local err
       path, err = write_context(ctx)
@@ -1191,6 +1470,8 @@ local function ask(window, pane, line, explicit_screen)
     elseif why == 'password' then
       tell(window, pane, core.messages.password)
     end
+    -- 'empty' (a full-screen program whose screen was not asked about) and
+    -- 'off': the question goes alone, as the README says
   end
 
   if display then
@@ -1202,27 +1483,29 @@ local function ask(window, pane, line, explicit_screen)
         os.remove(path)
       end
     else
-      -- still starting: only the newest question waits for it
-      send_when_ready(display, question)
-      if path then
-        os.remove(path)
-      end
+      -- still starting: only the newest question waits for it, with its context
+      send_when_ready(display, question, path, explicit_screen)
     end
     return
   end
 
   local new_display = start_display(window, pane, cli, path)
   if new_display then
-    send_when_ready(new_display, question)
-  elseif path then
-    os.remove(path)
+    send_when_ready(new_display, question, nil, explicit_screen)
+  else
+    if path then
+      os.remove(path)
+    end
+    give_back(window, pane, question, explicit_screen, core.messages.given_back)
   end
 end
 
 -- The model and mode a question would be answered with, for the ask line.
 -- `chosen`: a model or mode picked this moment, which a running display has
 -- not said of itself yet.
-local function ask_prefix(pane, screen, chosen)
+-- `known_only`: from what is known without starting a process (the ask
+-- line opens before anything is asked of the engine).
+local function ask_prefix(pane, screen, chosen, known_only)
   local model, mode
   local _, session = display_of(pane)
   if session then
@@ -1232,14 +1515,19 @@ local function ask_prefix(pane, screen, chosen)
     model, mode = chosen.model or model, chosen.mode or mode
   end
   if not model then
-    model = M.value 'main_model'
+    model = M.value('main_model', pane)
   end
   if not model then
-    local cli = M.find_cli()
-    local models = cli and terminal_models(cli) or nil
-    model = models and models.main ~= '' and models.main or nil
+    local cached = global('models')
+    if known_only then
+      model = cached.known and cached.main ~= '' and cached.main or nil
+    else
+      local cli = M.find_cli()
+      local models = cli and terminal_models(cli) or nil
+      model = models and models.main ~= '' and models.main or nil
+    end
   end
-  return core.ask_prefix(model, mode or wanted_mode(), screen)
+  return core.ask_prefix(model, mode or wanted_mode(pane), screen)
 end
 
 -- The ask key: the terminal turns the line the person is on into the ask
@@ -1260,11 +1548,21 @@ local function ask_key(event, description, screen)
       local key = pane_key(pane:pane_id())
       global('ask_screen')[key] = screen == true
       global('ask_mode')[key] = ''
-      local ok = pcall(n.ask_line, window, pane, { prefix = ask_prefix(pane, screen), event = event })
+      -- The line opens at once, from what is known: what is typed from now
+      -- on is the question, never the shell's. Then the settings and the
+      -- model are asked of the engine, and the prefix follows when they come.
+      local first = ask_prefix(pane, screen, nil, true)
+      local ok = pcall(n.ask_line, window, pane, { prefix = first, event = event })
       if ok then
+        follow(pane)
+        local full = ask_prefix(pane, screen)
+        if full ~= first and n.ask_prefix then
+          pcall(n.ask_prefix, window, pane, full)
+        end
         return
       end
     end
+    follow(pane)
     window:perform_action(
       act.PromptInputLine {
         description = description,
@@ -1284,6 +1582,34 @@ local function asking(pane)
   end
   local ok, active = pcall(n.ask_active, pane:pane_id())
   return ok and active == true
+end
+
+-- The ask line again, with the question in it, saying why it came back:
+-- the question is never lost without a word. Without the terminal's own
+-- part, a message with the question.
+-- Returns false when the pane's line is the ask line already (the person is
+-- asking something else): then it is given back later.
+give_back = function(window, pane, question, screen, why)
+  if asking(pane) then
+    return false
+  end
+  local n = native()
+  local event = screen and EV.ask_screen_line or EV.ask_line
+  local reason = core.one_line(why or '', 120)
+  if n and n.ask_line then
+    local key = pane_key(pane:pane_id())
+    global('ask_screen')[key] = screen == true
+    global('ask_mode')[key] = ''
+    local prefix = ask_prefix(pane, screen, nil, true)
+    if reason ~= '' then
+      prefix = reason .. '  ·  ' .. prefix
+    end
+    if pcall(n.ask_line, window, pane, { prefix = prefix, event = event, text = question }) then
+      return true
+    end
+  end
+  tell(window, pane, reason .. '\r\n\r\n' .. core.one_line(question, 400))
+  return true
 end
 
 -- A model or mode was chosen while the ask line is there: what stands before
@@ -1325,11 +1651,22 @@ local function answer(which)
       say(window, pane, core.messages.placed_first)
       return
     end
-    if session.state ~= 'asking' then
+    if session.state ~= 'asking' or not session.ask then
       say(window, pane, core.messages.nothing_waits)
       return
     end
-    write_display(window, pane, display, sure, core.DISPLAY_KEYS[which])
+    if session.ask.kind == 'question' then
+      -- allowing does not answer a question: the ask line does
+      say(window, pane, string.format(core.messages.answer_on_line, key_name('ask', 'LLeMbas: ask the model')))
+      return
+    end
+    -- the answer is for what was shown: numbered by the engine, or what
+    -- stood unchanged for a moment
+    if not asked_settled(display, session.ask) then
+      say(window, pane, core.messages.ask_changed)
+      return
+    end
+    write_display(window, pane, display, sure, core.answer_line(which, session.ask.id))
   end
 end
 
@@ -1401,6 +1738,9 @@ local function choose_model(which, pick_event, title)
     end
     local info, version = cli_info(cli)
     if not (info and core.cli_has(info, 'models')) then
+      info, version = cli_info(cli, true)
+    end
+    if not (info and core.cli_has(info, 'models')) then
       tell(window, pane, string.format(core.messages.models_missing, version ~= '' and version or '?'))
       return
     end
@@ -1423,7 +1763,7 @@ end
 
 local function model_picked(which, level)
   return function(window, pane, id)
-    if not core.is_model_ref(id) or not M.is_on 'ai' then
+    if not core.is_model_ref(id) or not M.is_on('ai', pane) then
       return
     end
     local cli = need_cli(window, pane)
@@ -1518,7 +1858,7 @@ end
 -- machine). Returns false when the pane's line is not the ask line: then the
 -- key is not ours.
 local function mode_next(window, pane)
-  if not asking(pane) or not M.is_on 'ai' then
+  if not asking(pane) or not M.is_on('ai', pane) then
     return false
   end
   global('settings_now').awake = true
@@ -1527,7 +1867,7 @@ local function mode_next(window, pane)
   local now = global('ask_mode')[key]
   if not core.MODES[now] then
     local _, session = display_of(pane)
-    now = session and core.MODES[session.mode] and session.mode or wanted_mode()
+    now = session and core.MODES[session.mode] and session.mode or wanted_mode(pane)
   end
   mode_picked(nil)(window, pane, now == 'auto' and 'manual' or 'auto')
   return true
@@ -1570,10 +1910,10 @@ local function show_settings(window, pane)
   follow(pane, true)
   local cli = M.find_cli()
   local store = cli and has_store(cli)
-  local e = settings_entry()
+  local e = settings_entry(pane)
   local choices = {}
   for _, s in ipairs(core.SETTINGS) do
-    local value, from, path = M.value(s.key)
+    local value, from, path = M.value(s.key, pane)
     choices[#choices + 1] = { id = 'k:' .. s.key, label = core.setting_line(s.key, value, from, path) }
   end
   if store and e and e.directory ~= '' then
@@ -1601,7 +1941,7 @@ local function settings_picked(window, pane, id)
   end
   local cli = M.find_cli()
   local cwd = local_cwd(pane)
-  local e = settings_entry()
+  local e = settings_entry(pane)
   if not (cli and cwd and has_store(cli) and e and e.directory ~= '') then
     say(window, pane, core.messages.nothing_to_forget)
     return
@@ -1620,8 +1960,8 @@ end
 local function autocomplete_status(window, pane)
   follow(pane)
   local lines = {}
-  local ai, ai_from, ai_path = M.value 'ai'
-  local on, on_from, on_path = M.value 'autocomplete'
+  local ai, ai_from, ai_path = M.value('ai', pane)
+  local on, on_from, on_path = M.value('autocomplete', pane)
   if ai and on then
     lines[#lines + 1] = 'AI autocomplete is on.'
   elseif on then
@@ -1715,7 +2055,7 @@ local SWITCH_NAMES = {
 
 local function switch(name, level)
   return function(window, pane)
-    local on = not M.is_on(name)
+    local on = not M.is_on(name, pane)
     local kept = remember(pane, name, on, level)
     push_native()
     local n = native()
@@ -1753,24 +2093,56 @@ end
 ----------------------------------------------------------------------------
 -- The pane's status record (the shell integration's, by user variable)
 
--- Keep the pane's status file as the record says, when the shell could not
--- write it itself (a shell on another machine). Only with AI on: its one
--- reader is LLeMbas.
-local function store_status(pane, rec)
+-- The record in the pane's status file, as a shell of this machine (or the
+-- terminal, below) wrote it; nil when there is none.
+local function status_file(pane)
+  local dir = status_dir()
+  if not dir then
+    return nil
+  end
+  local f = io.open(dir .. '/' .. core.status_file_name(pane:pane_id()), 'r')
+  if not f then
+    return nil
+  end
+  local rec = core.parse_status(f:read(core.LIMITS.status_bytes) or '')
+  f:close()
+  return rec
+end
+
+-- Does the process that wrote a record still run? Where that cannot be
+-- known (no /proc), a record the shell wrote is taken as its own.
+local function pid_alive(pid)
+  if type(pid) ~= 'number' or is_windows() then
+    return false
+  end
+  local f = io.open(string.format('/proc/%d/stat', pid), 'r')
+  if f then
+    f:close()
+    return true
+  end
+  local self = io.open('/proc/self/stat', 'r')
+  if self then
+    self:close()
+    return false
+  end
+  return true
+end
+
+-- Keep the pane's status file as the record says, when no shell of this
+-- machine keeps it (a shell on another machine says it by user variable
+-- only). Only with AI on: its one reader is LLeMbas. Never over a record a
+-- local shell wrote and still keeps (core.status_authority): the caller
+-- has looked.
+local function store_status(pane, rec, have)
   local dir = status_dir()
   if not dir then
     return
   end
-  local path = dir .. '/' .. core.status_file_name(pane:pane_id())
-  local f = io.open(path, 'r')
-  if f then
-    local have = core.parse_status(f:read(core.LIMITS.status_bytes) or '')
-    f:close()
-    if core.same_status(have, rec) then
-      return -- the shell wrote it
-    end
+  if core.same_status(have, rec) and have.via ~= nil then
+    return -- written already
   end
-  local tmp = path .. '.tty'
+  local path = dir .. '/' .. core.status_file_name(pane:pane_id())
+  local tmp = path .. '.term'
   local text = core.status_text(rec)
   local written = write_private(tmp, text)
   if not written and not is_windows() then
@@ -1783,13 +2155,61 @@ local function store_status(pane, rec)
   end
 end
 
+-- What the pane's own shell said of a command, for the context file
+-- (version 2): the seq of the prompt it was typed at, by where its line
+-- starts on the screen, and how it ended. Kept for a few hundred commands.
+local function note_block(pane, rec)
+  local pk = pane_key(pane:pane_id())
+  local count = global('block_count')
+  count.n = (type(count.n) == 'number' and count.n or 0) + 1
+  if count.n > 2000 then
+    wezterm.GLOBAL.llembas_block_seq = {}
+    wezterm.GLOBAL.llembas_block_exit = {}
+    count.n = 0
+  end
+  if rec.state == 'running' then
+    -- the command now running is the last input line of the pane
+    local ok, zones = pcall(function()
+      return pane:get_semantic_zones()
+    end)
+    if ok and type(zones) == 'table' then
+      for i = #zones, 1, -1 do
+        local z = zones[i]
+        if type(z) == 'table' and z.semantic_type == 'Input' and type(z.start_y) == 'number' then
+          global('block_seq')[pk .. ':' .. tostring(z.start_y)] = rec.seq
+          break
+        end
+      end
+    end
+  elseif rec.state == 'prompt' and rec.ran and rec.exit and rec.seq > 0 then
+    global('block_exit')[pk .. ':' .. tostring(rec.seq - 1)] = rec.exit
+  end
+end
+
 local sync_hint
 
+-- The pane said where its shell stands (its status record, by user
+-- variable). What a pane says is only what it says: a shell of this machine
+-- that writes its own file is the authority, and the history, the input
+-- mark and the blocks' numbers come from its file alone (S1 of the review).
 local function status_changed(window, pane, value)
-  local rec = core.parse_status(value)
-  if not rec then
+  local said = core.parse_status(value)
+  if not said then
     return
   end
+  local here = is_local(pane)
+  local file = here and status_file(pane) or nil
+  local authority = here and core.status_authority(file, file and pid_alive(file.pid)) or 'pane'
+  local rec = authority == 'shell' and file or said
+  -- the shell's record seen before (a variable said again, or forged while
+  -- the shell's file stands): nothing new follows from it
+  local seen = global('status_seen')
+  local moment = string.format('%s:%d:%s', rec.id, rec.seq, rec.state)
+  local again = authority == 'shell' and seen[pane_key(pane:pane_id())] == moment
+  if authority == 'shell' then
+    seen[pane_key(pane:pane_id())] = moment
+  end
+  local ai = M.is_on('ai', pane)
   -- where this shell stands, for a hint that belongs to one prompt
   global('status_at')[pane_key(pane:pane_id())] = string.format('%s:%d:%s', rec.id, rec.seq, rec.state)
   if rec.state == 'prompt' then
@@ -1797,16 +2217,15 @@ local function status_changed(window, pane, value)
     -- without saying so (it was killed) no longer has the pane's keys
     global('ide_gone')[pane_key(pane:pane_id())] = true
   end
-  -- and for the terminal's own part, which writes the pane's input mark
-  -- beside the status record. Only with AI on: its one reader is LLeMbas.
+  -- For the terminal's own part: where the shell stands (a suggestion is
+  -- drawn and taken only at a prompt), and the directory in which it writes
+  -- the pane's input mark - only with AI on (its one reader is LLeMbas) and
+  -- only for a record the pane's own shell keeps: the mark decides whether
+  -- LLeMbas may place a command there.
   local n0 = native()
   if n0 and n0.status then
-    local dir = M.is_on 'ai' and is_local(pane) and status_dir() or nil
-    if dir then
-      pcall(n0.status, pane:pane_id(), rec.id, rec.seq, rec.state, dir)
-    else
-      pcall(n0.status, pane:pane_id(), nil)
-    end
+    local dir = (ai and authority == 'shell') and status_dir() or nil
+    pcall(n0.status, pane:pane_id(), rec.id, rec.seq, rec.state, dir)
   end
   sync_hint(window, pane)
   -- a new prompt of the pane the person is in: its directory may be another
@@ -1819,12 +2238,30 @@ local function status_changed(window, pane, value)
       follow(pane)
     end
   end
-  if M.is_on 'ai' and is_local(pane) then
-    store_status(pane, rec)
+  if again then
+    return
+  end
+  if ai and here then
+    if authority == 'shell' then
+      if opts.context.enabled and not M.is_private(pane:pane_id()) then
+        note_block(pane, rec)
+      end
+    else
+      -- no shell of this machine keeps this pane's record: the terminal
+      -- keeps what the pane said, marked as that (via=uservar)
+      store_status(pane, said, file)
+    end
   end
   -- A command line ran and has ended: the terminal remembers it for its
-  -- suggestions (it reads the line from the pane's own screen).
-  if rec.state == 'prompt' and rec.ran and opts.history.enabled and not M.is_private(pane:pane_id()) then
+  -- suggestions (it reads the line from the pane's own screen) - only by
+  -- the record of the pane's own shell, never by what the pane merely said.
+  if
+    authority == 'shell'
+    and rec.state == 'prompt'
+    and rec.ran
+    and opts.history.enabled
+    and not M.is_private(pane:pane_id())
+  then
     local n = native()
     if n and n.command_ended then
       pcall(n.command_ended, pane, rec.exit or -1, rec.cwd or '')
@@ -1863,16 +2300,20 @@ local function person_pane(window, display, tab)
 end
 
 -- What stands in the person's pane for this display's state; nil for nothing.
-local function hint_for(session)
+local function hint_for(session, pane)
   local asked = session and session.ask
-  if not asked or not M.is_on 'ai' then
+  if not asked or not M.is_on('ai', pane) then
     return nil
   end
   if asked.kind == 'placed' then
     return core.messages.placed, true
   end
-  return string.format(core.messages.asks, asked.text, key_name('approve', 'LLeMbas: approve'), key_name('deny', 'LLeMbas: deny')),
-    false
+  if asked.kind == 'question' then
+    return string.format(core.messages.asks_question, asked.text), false
+  end
+  -- the engine cuts a long value and marks it so: the rest is in the display
+  local text = asked.text:find('\226\128\166$') and core.messages.asks_cut or core.messages.asks
+  return string.format(text, asked.text, key_name('approve', 'LLeMbas: approve'), key_name('deny', 'LLeMbas: deny')), false
 end
 
 -- Make what stands in the tab of `pane` what its display says now.
@@ -1892,7 +2333,7 @@ sync_hint = function(window, pane)
   local did = display:pane_id()
   local key = 'd' .. tostring(did)
   local shown = global('hint')
-  local text, gentle = hint_for(session)
+  local text, gentle = hint_for(session, pane)
   local target = text and person_pane(window, display, tab) or nil
   -- A placed command stands at one prompt: once the shell says that prompt
   -- is over (the command runs, or a new prompt came), the hint is over too,
@@ -1937,6 +2378,18 @@ local function update_status(window, pane)
   -- and what stands in it is what its display says
   follow(pane)
   sync_hint(window, pane)
+  sweep_contexts()
+  -- a question whose display ended before it took it comes back here
+  local back = global('give_back')
+  local key = pane_key(pane:pane_id())
+  local text = back[key]
+  if type(text) == 'string' and text ~= '' then
+    local why = back[key .. '_why']
+    why = type(why) == 'string' and why ~= '' and (core.messages.given_back .. ': ' .. why) or core.messages.display_gone
+    if give_back(window, pane, text, back[key .. '_screen'] == true, why) then
+      back[key], back[key .. '_why'], back[key .. '_screen'] = nil, nil, nil
+    end
+  end
   if not opts.session_bar then
     return
   end
@@ -1947,7 +2400,7 @@ local function update_status(window, pane)
     local _, of_display = display_of(pane)
     session = of_display
   end
-  local items = core.bar_items(session, opts.bar.fields, M.is_private(pane:pane_id()), not M.is_on 'ai')
+  local items = core.bar_items(session, opts.bar.fields, M.is_private(pane:pane_id()), not M.is_on('ai', pane))
   if items then
     window:set_right_status(wezterm.format(items))
     shown[key] = true
@@ -2086,10 +2539,16 @@ local function register_events()
 
   -- Every key and palette entry of LLeMbas goes through this: from the first
   -- of them on, the settings the person chose are read and followed.
+  -- `own_order`: the handler follows the settings itself, after it has done
+  -- what must not wait for a process (the ask line opens at once; an answer
+  -- goes to what was asked when the key was pressed).
   local run = {}
-  local function on(event, handler)
+  local function on(event, handler, own_order)
     run[event] = function(window, pane, ...)
       global('settings_now').awake = true
+      if own_order then
+        return handler(window, pane, ...)
+      end
       follow(pane)
       return handler(window, pane, ...)
     end
@@ -2103,8 +2562,8 @@ local function register_events()
     end
   end
 
-  on(EV.ask, ask_key(EV.ask_line, 'Ask LLeMbas. It is given the last commands of this pane and their output.', false))
-  on(EV.ask_screen, ask_key(EV.ask_screen_line, 'Ask LLeMbas about what is on this screen.', true))
+  on(EV.ask, ask_key(EV.ask_line, 'Ask LLeMbas. It is given the last commands of this pane and their output.', false), true)
+  on(EV.ask_screen, ask_key(EV.ask_screen_line, 'Ask LLeMbas about what is on this screen.', true), true)
   on(EV.ask_line, function(window, pane, line)
     ask(window, pane, line, false)
   end)
@@ -2112,10 +2571,10 @@ local function register_events()
     ask(window, pane, line, true)
   end)
   on(EV.cli, open_cli)
-  on(EV.approve, answer 'approve')
-  on(EV.always, answer 'always')
-  on(EV.deny, answer 'deny')
-  on(EV.stop, stop)
+  on(EV.approve, answer 'approve', true)
+  on(EV.always, answer 'always', true)
+  on(EV.deny, answer 'deny', true)
+  on(EV.stop, stop, true)
   on(EV.new, new_conversation)
   on(EV.display, toggle_display)
   for _, name in ipairs { 'ai', 'suggestions', 'highlight', 'autocomplete' } do
@@ -2208,6 +2667,9 @@ local function register_events()
       -- they are not looked at, and nothing follows from them.
       if not is_display(pane) then
         return
+      end
+      if name == 'lembas_ask' then
+        note_ask(pane, value)
       end
       if name == 'lembas_state' and value == 'idle' then
         deliver_pending(window, pane)
@@ -2314,25 +2776,17 @@ function M.apply(config, options)
     wezterm.log_warn('LLeMbas: ' .. string.format(core.messages.old_config, file, core.new_config_path(file)))
   end
 
-  if opts.autocomplete == 'shell' and opts.ai then
-    -- The shipped shell integration completes the prompt only when it sees this.
-    local env = config.set_environment_variables or {}
-    env.LLEMBAS_TERM_AUTOCOMPLETE = '1'
-    local cli = M.find_cli()
-    if cli then
-      env.LLEMBAS_TERM_CLI = cli
-    end
-    config.set_environment_variables = env
-  end
-
   -- Every pane is told where the status records of this terminal are, so that
-  -- the shell integration and LLeMbas agree on it.
+  -- the shell integration and LLeMbas agree on it: always this terminal's
+  -- own, whatever was inherited or set elsewhere (two terminals number their
+  -- panes alike).
   local dir = status_dir()
   if dir then
     local env = config.set_environment_variables or {}
-    if env.LLEMBAS_TERM_STATUS_DIR == nil then
-      env.LLEMBAS_TERM_STATUS_DIR = dir
+    if env.LLEMBAS_TERM_STATUS_DIR ~= nil and env.LLEMBAS_TERM_STATUS_DIR ~= dir then
+      wezterm.log_warn('llembas: set_environment_variables.LLEMBAS_TERM_STATUS_DIR is the terminal\'s own; ' .. dir .. ' is used')
     end
+    env.LLEMBAS_TERM_STATUS_DIR = dir
     config.set_environment_variables = env
   end
 

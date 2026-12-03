@@ -76,6 +76,18 @@ pub struct Options {
     pub colors: Colors,
 }
 
+/// What is on in one pane: the settings of that pane's own directory, which
+/// the layer says per pane (`configure_pane`). They win over [`Options`] for
+/// that pane, so that two windows in two directories each keep their own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PaneSwitches {
+    pub suggestions: bool,
+    pub highlight: bool,
+    pub ai_complete: bool,
+    pub ac_model: String,
+    pub input_mark: bool,
+}
+
 /// The terminal's own history of commands, once it was needed.
 struct Commands {
     history: History,
@@ -84,6 +96,10 @@ struct Commands {
 
 lazy_static::lazy_static! {
     static ref OPTIONS: Mutex<Options> = Mutex::new(Options::default());
+    /// What is on in a pane, where the layer said it for that pane.
+    static ref PANE_SWITCHES: Mutex<HashMap<PaneId, PaneSwitches>> = Mutex::new(HashMap::new());
+    /// The output a pane had when a key was last sent to it (its seqno).
+    static ref KEYS_SENT: Mutex<HashMap<PaneId, u64>> = Mutex::new(HashMap::new());
     /// Earlier questions of the ask line, for this run of the terminal only.
     static ref QUESTIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
     /// Panes the person marked private: nothing of them is remembered or sent.
@@ -124,6 +140,52 @@ pub fn options() -> Options {
 pub fn set_options(options: Options) {
     *OPTIONS.lock() = options;
     changed();
+}
+
+/// What is on in this pane: the options, with what the layer said for the
+/// pane in their place.
+pub fn options_for(pane_id: PaneId) -> Options {
+    let mut options = options();
+    if let Some(switches) = PANE_SWITCHES.lock().get(&pane_id) {
+        options.suggestions = switches.suggestions;
+        options.highlight = switches.highlight;
+        options.ai_complete = switches.ai_complete;
+        options.ac_model = switches.ac_model.clone();
+        options.input_mark = switches.input_mark;
+    }
+    options
+}
+
+/// The layer says what is on in one pane. Returns what was said before,
+/// when it differs (`None` when nothing changed).
+pub fn set_pane_switches(pane_id: PaneId, switches: PaneSwitches) -> Option<Option<PaneSwitches>> {
+    let mut all = PANE_SWITCHES.lock();
+    let old = all.get(&pane_id).cloned();
+    if old.as_ref() == Some(&switches) {
+        return None;
+    }
+    if all.len() > 512 {
+        all.clear();
+    }
+    all.insert(pane_id, switches);
+    drop(all);
+    changed();
+    Some(old)
+}
+
+/// A key went to the pane (it may not be on its screen yet).
+pub fn key_sent(pane_id: PaneId, seqno: u64) {
+    let mut sent = KEYS_SENT.lock();
+    if sent.len() > 512 {
+        sent.clear();
+    }
+    sent.insert(pane_id, seqno);
+}
+
+/// Was a key sent to the pane that its screen may not show yet: the pane has
+/// had no output since? Then what is drawn may not be the line as it is.
+pub fn key_unseen(pane_id: PaneId, seqno: u64) -> bool {
+    KEYS_SENT.lock().get(&pane_id) == Some(&seqno)
 }
 
 /// The ask line of a pane was opened. Returns which opening it is, for
@@ -193,13 +255,15 @@ pub fn notice(pane_id: PaneId) -> Option<String> {
 }
 
 /// Where the shell of a pane stands: its status record's id and seq, whether
-/// it is at a prompt, and the directory the records are kept in.
+/// it is at a prompt, and the directory the records are kept in - only when
+/// the input mark is to be written (AI is on, and the record is the one the
+/// pane's own shell keeps).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PaneStatus {
     pub id: String,
     pub seq: u64,
     pub prompt: bool,
-    pub dir: PathBuf,
+    pub dir: Option<PathBuf>,
 }
 
 /// The layer says where a pane's shell stands, or that it no longer knows.
@@ -217,7 +281,11 @@ pub fn set_status(pane_id: PaneId, status: Option<PaneStatus>) {
         }
         None => {
             if let Some(old) = all.remove(&pane_id) {
-                let _ = llembas_line::mark::remove(&old.dir, pane_id);
+                if let Some(dir) = old.dir {
+                    write_later(Box::new(move || {
+                        let _ = llembas_line::mark::remove(&dir, pane_id);
+                    }));
+                }
             }
             MARKS.lock().remove(&pane_id);
         }
@@ -227,36 +295,91 @@ pub fn set_status(pane_id: PaneId, status: Option<PaneStatus>) {
     changed();
 }
 
-/// The status of a pane whose shell is at a prompt.
+/// The status of a pane whose shell is at a prompt, when its input mark is
+/// to be written.
 pub fn status_at_prompt(pane_id: PaneId) -> Option<PaneStatus> {
     STATUS
         .lock()
         .get(&pane_id)
-        .filter(|status| status.prompt)
+        .filter(|status| status.prompt && status.dir.is_some())
         .cloned()
+}
+
+/// May what is typed in this pane be taken for a command line: its shell's
+/// status record says it is at its prompt, or there is no record (a shell
+/// integration without that part). A suggestion is drawn and taken, and the
+/// AI asked, only then.
+pub fn shell_at_prompt(pane_id: PaneId) -> bool {
+    match STATUS.lock().get(&pane_id) {
+        Some(status) => status.prompt,
+        None => true,
+    }
 }
 
 /// Write the input mark of a pane when what it says changed: whether
 /// anything stands on the input line of the prompt this record is of.
 pub fn mark_input(pane_id: PaneId, status: &PaneStatus, typed: bool) {
+    let dir = match &status.dir {
+        Some(dir) => dir,
+        None => return,
+    };
     let now = (status.id.clone(), status.seq, typed);
     let mut marks = MARKS.lock();
     if marks.get(&pane_id) == Some(&now) {
         return;
     }
-    match llembas_line::mark::write(&status.dir, pane_id, &status.id, status.seq, typed) {
-        Ok(()) => {
-            if marks.len() > 512 {
-                marks.clear();
-            }
-            marks.insert(pane_id, now);
-        }
-        Err(err) => {
+    if marks.len() > 512 {
+        marks.clear();
+    }
+    marks.insert(pane_id, now.clone());
+    drop(marks);
+    // written off the window's thread, in order with every other write
+    let dir = dir.clone();
+    write_later(Box::new(move || {
+        let (id, seq, typed) = now;
+        if let Err(err) = llembas_line::mark::write(&dir, pane_id, &id, seq, typed) {
             // no mark is no harm: LLeMbas then reads the prompt from the screen
             log::debug!("LLeMbas: the input mark could not be written: {:#}", err);
-            marks.remove(&pane_id);
+            MARKS.lock().remove(&pane_id);
+        }
+    }));
+}
+
+/// A file write of the terminal's own (an input mark, a line of the command
+/// history): done by one thread of its own, in the order asked, so that the
+/// window is never kept waiting by a disk.
+type Job = Box<dyn FnOnce() + Send>;
+
+lazy_static::lazy_static! {
+    static ref WRITER: Mutex<Option<std::sync::mpsc::Sender<Job>>> = Mutex::new(None);
+}
+
+fn write_later(job: Job) {
+    let mut writer = WRITER.lock();
+    if writer.is_none() {
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        let spawned = std::thread::Builder::new()
+            .name("llembas-writer".to_string())
+            .spawn(move || {
+                for job in rx {
+                    job();
+                }
+            });
+        if spawned.is_ok() {
+            *writer = Some(tx);
         }
     }
+    let job = match writer.as_ref() {
+        Some(tx) => match tx.send(job) {
+            Ok(()) => return,
+            Err(std::sync::mpsc::SendError(job)) => job,
+        },
+        None => job,
+    };
+    // no thread for it: done here, as before
+    *writer = None;
+    drop(writer);
+    job();
 }
 
 /// A word that stands at the cursor's row of a pane for as long as what it
@@ -307,6 +430,10 @@ pub fn hint(pane_id: PaneId) -> Option<Hint> {
         };
         if !there {
             hints.remove(&pane_id);
+            drop(hints);
+            // what was drawn from it is to go too, not only once the pane
+            // changes for another reason
+            changed();
             return None;
         }
     }
@@ -359,12 +486,14 @@ pub fn history_add(entry: Entry) {
         }
     });
     if let Some(kept) = kept {
-        if let Err(err) = history::append(&history_path(), &kept) {
-            log::warn!(
-                "LLeMbas: the command history could not be written: {:#}",
-                err
-            );
-        }
+        write_later(Box::new(move || {
+            if let Err(err) = history::append(&history_path(), &kept) {
+                log::warn!(
+                    "LLeMbas: the command history could not be written: {:#}",
+                    err
+                );
+            }
+        }));
         changed();
     }
 }
@@ -372,12 +501,15 @@ pub fn history_add(entry: Entry) {
 /// Forget every command: in memory, and the file.
 pub fn history_clear() {
     with_commands(|history| history.clear());
-    if let Err(err) = history::remove(&history_path()) {
-        log::warn!(
-            "LLeMbas: the command history could not be removed: {:#}",
-            err
-        );
-    }
+    // in order with the lines still being written: none comes after it
+    write_later(Box::new(|| {
+        if let Err(err) = history::remove(&history_path()) {
+            log::warn!(
+                "LLeMbas: the command history could not be removed: {:#}",
+                err
+            );
+        }
+    }));
     changed();
 }
 

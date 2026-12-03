@@ -44,7 +44,7 @@ pub fn accepts(command: &str, exit: i32) -> bool {
     let trimmed = command.trim();
     !trimmed.is_empty()
         && trimmed.len() <= MAX_COMMAND_BYTES
-        && !trimmed.chars().any(|c| c.is_control())
+        && trimmed.chars().all(crate::suggest::is_shown)
         && !crate::secret::looks_secret(trimmed)
 }
 
@@ -330,6 +330,10 @@ mod tests {
         assert!(!accepts("gti status", 127), "a command that was not found");
         assert!(!accepts("", 0));
         assert!(!accepts("   ", 0));
+        assert!(
+            !accepts("ls \u{202E}txt.exe", 0) && !accepts("ls\u{200B} -la", 0),
+            "nothing that is drawn as nothing: a suggestion is what was seen"
+        );
         assert!(!accepts("echo a\necho b", 0), "several lines");
         assert!(!accepts("echo \u{1b}[31m", 0), "a control character");
         let long: String = std::iter::repeat('a').take(MAX_COMMAND_BYTES + 1).collect();

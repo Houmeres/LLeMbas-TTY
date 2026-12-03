@@ -27,7 +27,7 @@ use mux::pane::{CachePolicy, Pane, PaneId, WithPaneLines};
 use mux::renderable::{RenderableDimensions, StableCursorPosition};
 use mux::Mux;
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -42,6 +42,11 @@ use wezterm_term::{Line, StableRowIndex};
 const MAX_ROWS: usize = 3;
 /// How long it is remembered whether a command exists.
 const COMMAND_MEMORY: Duration = Duration::from_secs(20);
+/// How long what a directory of `PATH` holds, and which file systems are
+/// mounted where, is taken as it was read.
+const LISTING_MEMORY: Duration = Duration::from_secs(60);
+/// The most names kept of one directory of `PATH`.
+const LISTING_MAX: usize = 20_000;
 
 /// What is drawn differently on one row.
 #[derive(Debug, Clone)]
@@ -96,6 +101,98 @@ lazy_static::lazy_static! {
         Mutex::new(HashMap::new());
     /// Whether a command exists, and when that was looked up.
     static ref COMMANDS: Mutex<HashMap<String, (bool, Instant)>> = Mutex::new(HashMap::new());
+    /// The names in each directory of `PATH`, and when they were read; `None`
+    /// for a directory that is not looked into (another machine's files).
+    static ref LISTINGS: Mutex<HashMap<PathBuf, (Option<HashSet<String>>, Instant)>> =
+        Mutex::new(HashMap::new());
+    /// The mount points whose files are another machine's (or behind an
+    /// automounter), and when they were read.
+    static ref REMOTE_MOUNTS: Mutex<Option<(Vec<PathBuf>, Instant)>> = Mutex::new(None);
+}
+
+/// File systems whose files may be on another machine, or only reached by
+/// mounting them: a `stat` there can take long or hang, and it would be done
+/// while the window is painted. Such paths are never looked at.
+fn is_remote_fs(fstype: &str) -> bool {
+    matches!(
+        fstype,
+        "nfs"
+            | "nfs4"
+            | "cifs"
+            | "smb3"
+            | "smbfs"
+            | "9p"
+            | "drvfs"
+            | "afs"
+            | "ceph"
+            | "glusterfs"
+            | "lustre"
+            | "davfs"
+            | "autofs"
+            | "fuse"
+            | "fuseblk"
+    ) || fstype.starts_with("fuse.")
+}
+
+/// Is this path on such a file system (or under one)? By `/proc/self/mounts`,
+/// read at most once a minute; where it cannot be read, nothing is.
+fn on_remote_fs(path: &Path) -> bool {
+    let mut cached = REMOTE_MOUNTS.lock();
+    let fresh = matches!(&*cached, Some((_, at)) if at.elapsed() < LISTING_MEMORY);
+    if !fresh {
+        let mut remote = Vec::new();
+        if let Ok(mounts) = std::fs::read_to_string("/proc/self/mounts") {
+            for line in mounts.lines().take(4096) {
+                let mut fields = line.split(' ');
+                let (point, fstype) = match (fields.nth(1), fields.next()) {
+                    (Some(point), Some(fstype)) => (point, fstype),
+                    _ => continue,
+                };
+                if is_remote_fs(fstype) {
+                    // the kernel writes a space in a mount point as \040
+                    remote.push(PathBuf::from(point.replace("\\040", " ")));
+                }
+            }
+        }
+        *cached = Some((remote, Instant::now()));
+    }
+    match &*cached {
+        Some((remote, _)) => remote.iter().any(|point| path.starts_with(point)),
+        None => false,
+    }
+}
+
+/// Is `word` a name in this directory of `PATH`? From a listing of the
+/// directory read at most once a minute, never a `stat` per word typed.
+fn listed(dir: &Path, word: &str) -> bool {
+    let mut listings = LISTINGS.lock();
+    let stale = match listings.get(dir) {
+        Some((_, at)) => at.elapsed() >= LISTING_MEMORY,
+        None => true,
+    };
+    if stale {
+        let names = if !dir.is_absolute() || on_remote_fs(dir) {
+            None
+        } else {
+            let mut names = HashSet::new();
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten().take(LISTING_MAX) {
+                    if let Some(name) = entry.file_name().to_str() {
+                        names.insert(name.to_string());
+                    }
+                }
+            }
+            Some(names)
+        };
+        if listings.len() > 256 {
+            listings.clear();
+        }
+        listings.insert(dir.to_path_buf(), (names, Instant::now()));
+    }
+    match listings.get(dir) {
+        Some((Some(names), _)) => names.contains(word),
+        _ => false,
+    }
 }
 
 /// The columns a character takes.
@@ -235,7 +332,9 @@ impl Lookups {
 
     fn path_exists(&self, word: &str) -> bool {
         match self.resolve(word) {
-            Some(path) => path.exists(),
+            // never a path whose files may be another machine's: a `stat`
+            // there can hang the window
+            Some(path) => !on_remote_fs(&path) && path.exists(),
             None => false,
         }
     }
@@ -249,7 +348,7 @@ impl Lookups {
         }
         if word.contains('/') {
             return match self.resolve(word) {
-                Some(path) => is_program(&path),
+                Some(path) => !on_remote_fs(&path) && is_program(&path),
                 None => false,
             };
         }
@@ -260,8 +359,11 @@ impl Lookups {
                 return *exists;
             }
         }
+        // a name in a directory's listing, and only then one look at that
+        // file (is it a program)
         let exists = match std::env::var_os("PATH") {
-            Some(path) => std::env::split_paths(&path).any(|dir| is_program(&dir.join(word))),
+            Some(path) => std::env::split_paths(&path)
+                .any(|dir| listed(&dir, word) && is_program(&dir.join(word))),
             None => false,
         };
         if known.len() > 1024 {
@@ -284,6 +386,21 @@ fn is_program(path: &Path) -> bool {
 #[cfg(not(unix))]
 fn is_program(path: &Path) -> bool {
     path.is_file()
+}
+
+/// THE answer to "is this pane's shell on this machine, and in which
+/// directory" (the layer asks it through `wezterm.llembas.local_dir`): the
+/// directory when the pane is of the local domain and its shell reported a
+/// directory of this machine; `None` otherwise.
+pub fn local_dir(pane: &Arc<dyn Pane>) -> Option<String> {
+    let lookups = Lookups::for_pane(pane)?;
+    let cwd = lookups.cwd?;
+    let cwd = cwd.to_str()?;
+    if cwd.starts_with('/') {
+        Some(cwd.to_string())
+    } else {
+        None
+    }
 }
 
 /// The colours of the input line.
@@ -389,6 +506,7 @@ fn ghost(
     // that says so, and why not when not.
     if options.ai_complete {
         let lookups = Lookups::for_pane(pane);
+        let shell = complete::shell_of(pane);
         let conditions = Conditions {
             on: options.ai_complete,
             engine: !options.cli.is_empty(),
@@ -396,15 +514,19 @@ fn ghost(
             this_machine: lookups.is_some(),
             at_end,
             history: found.is_some(),
+            // the caller draws nothing here unless the shell is at its prompt
+            at_prompt: true,
+            shell: shell.is_some(),
         };
-        match (decide(&conditions, typed), lookups) {
-            (Ok(line), Some(lookups)) => {
-                if let Some(rest) = complete::suggestion(pane, line, options, lookups.dir()) {
+        match (decide(&conditions, typed), lookups, shell) {
+            (Ok(line), Some(lookups), Some(shell)) => {
+                if let Some(rest) = complete::suggestion(pane, line, options, lookups.dir(), shell)
+                {
                     found = Some((rest, suggest::Source::Ai));
                 }
             }
-            (Err(why), _) => complete::skipped(why),
-            (Ok(_), None) => {}
+            (Err(why), _, _) => complete::skipped(why),
+            _ => {}
         }
     }
     if !at_end {
@@ -422,6 +544,8 @@ fn ghost(
     if shown.is_empty() {
         return;
     }
+    // what a key takes is what is drawn: a cut suggestion gives its drawn part
+    let taken = suggest::drawn_part(&rest, &shown);
     let mut attr = CellAttributes::default();
     match options.colors.ghost {
         Some(color) => {
@@ -436,7 +560,9 @@ fn ghost(
         attr.set_italic(true);
     }
     plan.row_mut(cursor.y).texts.push((cursor.x, shown, attr));
-    plan.suggestion = Some(rest);
+    if !taken.is_empty() {
+        plan.suggestion = Some(taken);
+    }
 }
 
 /// A standing word that must cover nothing (a command waits at the prompt):
@@ -513,20 +639,21 @@ fn place_notice(
     plan.row_mut(row).texts.push((col, shown, attr));
 }
 
-/// Does an input line stand in the pane that nothing follows, and does it
-/// show something? Asked when the cursor's own row holds no input: a line
-/// carried on over rows, or none at all.
-fn input_stands(pane: &Arc<dyn Pane>) -> bool {
-    let zones = match pane.get_semantic_zones() {
-        Ok(zones) => zones,
-        Err(_) => return false,
-    };
-    match zones.last() {
-        Some(zone) if zone.semantic_type == SemanticType::Input => {
-            !super::record::zone_text(pane, zone).trim().is_empty()
+/// Does an input line that shows something stand above the cursor's row, on
+/// the rows that row carries on from? Asked when the cursor's own row holds
+/// no input: a line carried on over rows, or none at all. Only the few rows
+/// already fetched are looked at, never the whole scrollback.
+fn input_stands(lines: &[Line], rows: &[zone::Row], at: usize) -> bool {
+    let mut i = at;
+    let mut steps = 0;
+    while i > 0 && steps < MAX_ROWS && lines[i - 1].last_cell_was_wrapped() {
+        i -= 1;
+        steps += 1;
+        if zone::row_has_input(&rows[i]) {
+            return true;
         }
-        _ => false,
     }
+    false
 }
 
 fn compute(
@@ -567,7 +694,7 @@ fn compute(
                 Vec::new()
             };
             if let Some(status) = &marking {
-                let typed = zone::row_has_input(&rows[at]) || input_stands(pane);
+                let typed = zone::row_has_input(&rows[at]) || input_stands(&lines, &rows, at);
                 state::mark_input(pane.pane_id(), status, typed);
             }
             if drawing {
@@ -575,7 +702,12 @@ fn compute(
                     if options.highlight {
                         highlight(pane, &options.colors, &zone, top, &mut plan);
                     }
-                    if active && (options.suggestions || options.ai_complete) {
+                    // a suggestion only where the shell is at its prompt: what
+                    // is typed while a command runs is that command's
+                    if active
+                        && (options.suggestions || options.ai_complete)
+                        && state::shell_at_prompt(pane.pane_id())
+                    {
                         ghost(
                             pane, options, &zone, &lines[at], cursor, dims.cols, &mut plan,
                         );
@@ -653,8 +785,8 @@ fn compute(
 /// What is drawn differently in this pane now; `None` for nothing, which is
 /// the answer for every pane until the layer turned something on.
 pub fn plan_for(pane: &Arc<dyn Pane>, active: bool) -> Option<Arc<Plan>> {
-    let options = state::options();
     let pane_id = pane.pane_id();
+    let options = state::options_for(pane_id);
     let notice = state::notice(pane_id);
     let hint = state::hint(pane_id);
     let marking = options.input_mark && state::status_at_prompt(pane_id).is_some();
@@ -792,6 +924,11 @@ pub fn take_suggestion(
     if !whole && !word {
         return false;
     }
+    // A key went to the shell that its screen does not show yet: the line
+    // drawn is not the line as it is, and the suggestion may not fit it.
+    if state::key_unseen(pane.pane_id(), pane.get_current_seqno() as u64) {
+        return false;
+    }
     let plan = match plan_for(pane, true) {
         Some(plan) => plan,
         None => return false,
@@ -809,4 +946,10 @@ pub fn take_suggestion(
         return false;
     }
     pane.writer().write_all(text.as_bytes()).is_ok()
+}
+
+/// A key went to the pane (it was not a suggestion taken): until the pane
+/// shows output again, no suggestion is taken (`take_suggestion`).
+pub fn key_sent(pane: &Arc<dyn Pane>) {
+    state::key_sent(pane.pane_id(), pane.get_current_seqno() as u64);
 }

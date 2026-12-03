@@ -102,7 +102,7 @@ end
 -- The terminal's own part (`wezterm.llembas`), recording what it is asked.
 function F.native()
   local n = { calls = {} }
-  for _, name in ipairs { 'ask_line', 'ask_prefix', 'configure', 'notice', 'hint', 'status', 'set_private', 'command_ended', 'clear_history' } do
+  for _, name in ipairs { 'ask_line', 'ask_prefix', 'configure', 'notice', 'hint', 'status', 'set_private', 'command_ended', 'clear_history', 'configure_pane' } do
     n[name] = function(...)
       n.calls[#n.calls + 1] = { name, ... }
       return true

@@ -43,6 +43,9 @@ pub struct AskArgs {
     pub prefix: String,
     /// The event the question comes back as.
     pub event: String,
+    /// What stands on the line when it opens: a question given back (its
+    /// display could not take it). Usually empty.
+    pub text: String,
 }
 
 pub struct AskOverlay {
@@ -152,10 +155,14 @@ pub fn toggle(term_window: &mut TermWindow, pane_id: PaneId, args: AskArgs) {
     let dims = pane.get_dimensions();
     term_window.set_viewport(pane_id, None, dims);
 
+    let mut editor = LineEditor::new(&state::questions());
+    if !args.text.is_empty() {
+        let _ = editor.insert_text(&args.text);
+    }
     let overlay: Arc<dyn Pane> = Arc::new(AskOverlay {
         delegate: pane,
         state: Mutex::new(AskState {
-            editor: LineEditor::new(&state::questions()),
+            editor,
             prefix: args.prefix,
             event: args.event,
             window: window.clone(),

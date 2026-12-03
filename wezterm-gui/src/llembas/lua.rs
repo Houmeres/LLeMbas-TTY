@@ -104,9 +104,50 @@ pub fn register(lua: &Lua) -> anyhow::Result<()> {
         })?,
     )?;
 
-    // ask_line(window, pane, { prefix =, event = }): turn the pane's line into
-    // the ask line, or back when it is one already. The line the person sends
-    // comes back as the event, with the window, the pane and the line.
+    // configure_pane(pane id, { suggestions =, highlight =, ai_complete =,
+    //                          ac_model =, input_mark = }): what is on in one
+    // pane, by the settings of its own directory. Wins over `configure` there.
+    module.set(
+        "configure_pane",
+        lua.create_function(|_, (pane_id, table): (usize, Table)| {
+            let switches = state::PaneSwitches {
+                suggestions: table
+                    .get::<_, Option<bool>>("suggestions")?
+                    .unwrap_or(false),
+                highlight: table.get::<_, Option<bool>>("highlight")?.unwrap_or(false),
+                ai_complete: table
+                    .get::<_, Option<bool>>("ai_complete")?
+                    .unwrap_or(false),
+                ac_model: table
+                    .get::<_, Option<String>>("ac_model")?
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(128)
+                    .collect(),
+                input_mark: table.get::<_, Option<bool>>("input_mark")?.unwrap_or(false),
+            };
+            let on = switches.ai_complete;
+            let model = switches.ac_model.clone();
+            if let Some(old) = state::set_pane_switches(pane_id, switches) {
+                // another model, or autocomplete just switched on: a line may
+                // be asked about again, and the first answer may take longer
+                let cold = match old {
+                    Some(old) => (on && !old.ai_complete) || model != old.ac_model,
+                    None => false,
+                };
+                if cold {
+                    super::complete::forget_answers(true);
+                }
+            }
+            Ok(())
+        })?,
+    )?;
+
+    // ask_line(window, pane, { prefix =, event =, text = }): turn the pane's
+    // line into the ask line, or back when it is one already; `text` stands
+    // on it at once (a question given back). The line the person sends comes
+    // back as the event, with the window, the pane and the line.
     module.set(
         "ask_line",
         lua.create_function(
@@ -116,6 +157,13 @@ pub fn register(lua: &Lua) -> anyhow::Result<()> {
                         .get::<_, Option<String>>("prefix")?
                         .unwrap_or_default(),
                     event: table.get::<_, String>("event")?,
+                    text: table
+                        .get::<_, Option<String>>("text")?
+                        .unwrap_or_default()
+                        .chars()
+                        .filter(|c| !c.is_control() || *c == '\n')
+                        .take(16 * 1024)
+                        .collect(),
                 };
                 let pane_id = pane.0;
                 window
@@ -214,9 +262,11 @@ pub fn register(lua: &Lua) -> anyhow::Result<()> {
         )?,
     )?;
 
-    // status(pane id, id or nil, seq, state, directory): where the shell of a
-    // pane stands, as its status record said; nil when the layer no longer
-    // follows it. With it the terminal writes the pane's input mark.
+    // status(pane id, id or nil, seq, state, directory or nil): where the
+    // shell of a pane stands, as its status record said; nil when the layer
+    // no longer follows it. With a directory the terminal writes the pane's
+    // input mark there; without one it only knows whether the shell is at
+    // its prompt (a suggestion is drawn and taken only then).
     module.set(
         "status",
         lua.create_function(
@@ -228,15 +278,13 @@ pub fn register(lua: &Lua) -> anyhow::Result<()> {
                 Option<String>,
                 Option<String>,
             )| {
-                let status = match (id, seq, dir) {
-                    (Some(id), Some(seq), Some(dir))
-                        if llembas_line::mark::valid_id(&id) && dir.starts_with('/') =>
-                    {
+                let status = match (id, seq) {
+                    (Some(id), Some(seq)) if llembas_line::mark::valid_id(&id) => {
                         Some(state::PaneStatus {
                             id,
                             seq,
                             prompt: state_name.as_deref() == Some("prompt"),
-                            dir: dir.into(),
+                            dir: dir.filter(|dir| dir.starts_with('/')).map(Into::into),
                         })
                     }
                     _ => None,
@@ -273,6 +321,21 @@ pub fn register(lua: &Lua) -> anyhow::Result<()> {
             Ok(std::fs::canonicalize(&path)
                 .ok()
                 .map(|real| real.to_string_lossy().into_owned()))
+        })?,
+    )?;
+
+    // local_dir(pane): the pane's directory when its shell is on this
+    // machine (a pane of the local domain whose shell reported a directory
+    // of this host); nil otherwise. The one answer the layer and the drawing
+    // both go by.
+    module.set(
+        "local_dir",
+        lua.create_function(|_, pane: UserDataRef<MuxPane>| {
+            let pane = match Mux::try_get().and_then(|mux| mux.get_pane(pane.0)) {
+                Some(pane) => pane,
+                None => return Ok(None),
+            };
+            Ok(super::decorate::local_dir(&pane))
         })?,
     )?;
 

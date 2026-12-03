@@ -9,14 +9,12 @@
 
 local M = {}
 
+-- The context file's version: 1, or 2 (`host` and `blocks[].seq`) for an
+-- engine that says it reads it (M.CAP.context2).
 M.CONTEXT_VERSION = 1
+M.CONTEXT_VERSION_2 = 2
 
--- The oldest LLeMbas CLI that knows about terminals: it publishes the session
--- to the terminal, takes --terminal-context and /terminal-context, and has
--- `lembas complete --shell`. See M.cli_supports_terminal.
-M.MIN_CLI_VERSION = '2.0.0-beta.18'
-
--- What the terminal needs of the CLI beyond that, by the names the CLI gives
+-- What the terminal needs of the CLI, by the names the CLI gives
 -- its own parts (`lembas --version --json` -> capabilities). See M.cli_info.
 -- Contract 4 is the one that knows this terminal by its name: LLEMBAS_TERM in
 -- a pane's environment, the status directory `llembas-term`, the record
@@ -28,6 +26,7 @@ M.CAP = {
   models = 'terminal_models', -- `lembas terminal models`
   settings = 'terminal_settings', -- `lembas terminal settings`: what the person chose, remembered
   placed = 'terminal_placed', -- manual mode: a command placed at the prompt, not entered
+  context2 = 'terminal_context_2', -- context files of version 2 (host, blocks[].seq)
 }
 -- The contract a part came with, where that is later than M.CONTRACT (none
 -- is today: the settings and placing came with 3, the names with 4).
@@ -94,9 +93,11 @@ function M.defaults()
   end
   return {
     enabled = true,
-    -- AI features on or off when the terminal starts. Off: every LLeMbas key
-    -- but the switch does nothing, nothing is started, nothing of a pane is
-    -- read and nothing leaves the machine. On: still nothing until a key.
+    -- AI features on or off when the terminal starts. Off: no LLeMbas key that
+    -- reaches the engine does anything, nothing of a pane is read and nothing
+    -- leaves the machine; the one process of the engine still started is the
+    -- one that keeps the AI switch itself when you press it (README, *AI on
+    -- and off*). On: still nothing until a key.
     ai = true,
     -- Path of the LLeMbas CLI. nil: `lembas` on PATH, then in ~/.local/bin
     -- (where its installer puts it). The terminal carries no copy of its own.
@@ -160,9 +161,8 @@ function M.defaults()
     -- Drawn by the terminal on the shell's input line (needs the shell integration):
     suggestions = true, -- the rest of the line from your own command history, dimmed
     highlight = true, -- the command line in colours
-    -- AI: the rest of the line from LLeMbas, when the history has none. true: drawn by the
-    -- terminal like every suggestion. 'shell': by the shell integration instead (zsh draws
-    -- it itself, bash completes on Ctrl+X Ctrl+A), as before the terminal drew its own.
+    -- AI: the rest of the line from LLeMbas, when the history has none, drawn by the
+    -- terminal like every suggestion.
     autocomplete = false,
     -- How long LLeMbas is given for the rest of a line, in milliseconds (500 to 30000). The
     -- first request after autocomplete is switched on or its model changes is given 20000
@@ -498,7 +498,10 @@ local function merge_into(base, over, path, warnings)
       -- checked as a whole afterwards (M.options)
       base[k] = v
     elseif path == '' and k == 'autocomplete' and v == 'shell' then
-      base[k] = v
+      -- the shell's own autocomplete is gone: it could not see a private pane
+      -- or the AI switch. The terminal draws the AI's suggestion itself.
+      warnings[#warnings + 1] = where
+        .. ": 'shell' is no longer an option (the terminal draws the AI's suggestion itself): set true or false"
     elseif path == 'keys.' then
       -- a key: false turns it off, a table { key =, mods = } sets it
       if v == false then
@@ -682,11 +685,20 @@ function M.parse_ask(value)
   if placed then
     return { kind = 'placed', keys = '', text = placed }
   end
-  local kind, keys, text = line:match('^(%a+) (%S+) ?(.*)$')
+  -- the engine may number what it asks: "approval#7 yn …"; the number goes
+  -- with the answer, so that an answer is given to what was shown and to
+  -- nothing asked after it
+  local kind, id, keys, text = line:match('^(%a+)#(%d+) (%S+) ?(.*)$')
+  if not kind then
+    kind, keys, text = line:match('^(%a+) (%S+) ?(.*)$')
+  end
   if kind ~= 'approval' and kind ~= 'question' then
     return nil
   end
-  return { kind = kind, keys = keys, text = text }
+  if id and #id > 9 then
+    id = nil
+  end
+  return { kind = kind, keys = keys, text = text, id = id, raw = line }
 end
 
 -- The session bar as a list of { text =, attention = } parts.
@@ -1565,11 +1577,13 @@ end
 --            semantic_type = 'Prompt' | 'Input' | 'Output' }
 --   text_of: function(zone) -> text; called only for the zones that are used
 --   limits:  { blocks, output_lines, output_bytes }
+--   known:   function(zone) -> seq|nil, exit|nil: what the pane's own shell
+--            said of that command (its status records); optional
 -- A block is a command line (an Input zone) that was run, with the output
 -- that followed it. The line still being typed (the last Input zone, with
--- nothing after it) is not a block. The exit status is null: the terminal
--- does not tell the layer.
-function M.blocks_from_zones(zones, text_of, limits)
+-- nothing after it) is not a block. The exit status is null where the
+-- shell did not say it.
+function M.blocks_from_zones(zones, text_of, limits, known)
   local blocks = M.array({})
   if type(zones) ~= 'table' or limits.blocks <= 0 then
     return blocks
@@ -1621,10 +1635,17 @@ function M.blocks_from_zones(zones, text_of, limits)
     for line in (command .. '\n'):gmatch('([^\n]*)\n') do
       secret = secret or M.looks_secret(line)
     end
+    local seq, exit
+    if type(known) == 'function' then
+      seq, exit = known(g.input)
+    end
+    if type(exit) ~= 'number' then
+      exit = M.null
+    end
     if secret then
       -- neither the command nor what it printed: the zones' text of its
       -- output is not even fetched
-      blocks[#blocks + 1] = { command = M.SECRET_COMMAND, exit = M.null, output = '' }
+      blocks[#blocks + 1] = { seq = seq, command = M.SECRET_COMMAND, exit = exit, output = '' }
     else
       command = M.tail(command, 50, 4096)
       local out = {}
@@ -1634,22 +1655,29 @@ function M.blocks_from_zones(zones, text_of, limits)
       local output = M.clean(table.concat(out, '\n'), true)
       output = output:gsub('%s+$', '')
       output = M.scrub(M.tail(output, limits.output_lines, limits.output_bytes))
-      blocks[#blocks + 1] = { command = command, exit = M.null, output = output }
+      blocks[#blocks + 1] = { seq = seq, command = command, exit = exit, output = output }
     end
   end
   return blocks
 end
 
-M.CONTEXT_KEYS = { 'version', 'pane', 'cwd', 'shell', 'blocks', 'screen', 'command', 'exit', 'output' }
+M.CONTEXT_KEYS = { 'version', 'pane', 'cwd', 'shell', 'host', 'blocks', 'screen', 'seq', 'command', 'exit', 'output' }
 
--- context(args) -> the table that becomes the context file.
+-- context(args) -> the table that becomes the context file, or nil and
+-- 'empty' when it would hold nothing: no block and no screen. The engine
+-- refuses such a file (and a display started with one does not start), so
+-- then the question goes alone.
 --   args: { pane = <int>, cwd = <string>|nil, shell = <string>|nil,
---           blocks = <list>, screen = <string>|nil }
+--           blocks = <list>, screen = <string>|nil,
+--           version = 1|2 (default 1), host = <string>|nil (version 2) }
 -- `screen` is only kept when there is no block (a shell with no integration).
+-- Version 1 carries no `host` and no `seq`: an engine that reads only 1
+-- refuses a file of any other version.
 function M.context(args)
   local blocks = args.blocks or M.array({})
+  local v2 = args.version == M.CONTEXT_VERSION_2
   local ctx = {
-    version = M.CONTEXT_VERSION,
+    version = v2 and M.CONTEXT_VERSION_2 or M.CONTEXT_VERSION,
     pane = args.pane,
     cwd = args.cwd or '',
     blocks = blocks,
@@ -1657,8 +1685,19 @@ function M.context(args)
   if args.shell then
     ctx.shell = args.shell
   end
+  if v2 and type(args.host) == 'string' and args.host ~= '' then
+    ctx.host = M.one_line(args.host, 255)
+  end
+  for _, b in ipairs(blocks) do
+    if not v2 or type(b.seq) ~= 'number' or b.seq < 0 or b.seq ~= math.floor(b.seq) then
+      b.seq = nil
+    end
+  end
   if #blocks == 0 and type(args.screen) == 'string' and args.screen ~= '' then
     ctx.screen = args.screen
+  end
+  if #blocks == 0 and ctx.screen == nil then
+    return nil, 'empty'
   end
   return ctx
 end
@@ -1819,20 +1858,6 @@ function M.compare_versions(a, b)
   return 0
 end
 
--- THE capability check, in one place: does this LLeMbas CLI know about
--- terminals (publishes its session, takes a terminal context, completes a
--- shell line)? Today that is read from its version; when the CLI names a
--- capability, this is the one function to change.
---   version_text: what `lembas --version` printed
--- Returns true, false, or nil when it cannot tell (then the layer tries).
-function M.cli_supports_terminal(version_text)
-  local cmp = M.compare_versions(version_text, M.MIN_CLI_VERSION)
-  if cmp == nil then
-    return nil
-  end
-  return cmp >= 0
-end
-
 -- The names an older engine knows this terminal by are gone, so with one of
 -- those nothing of LLeMbas works here: is this CLI (M.cli_info's table) of a
 -- contract before M.CONTRACT?
@@ -1940,6 +1965,32 @@ end
 -- What answers an approval and what stops a turn, each a line of its own:
 -- unambiguous, where a single key counts only while something is asked.
 M.DISPLAY_KEYS = { approve = '/approve\r', always = '/always\r', deny = '/deny\r', stop = '/stop\r' }
+
+-- The line that answers what the display asks: `which` is approve, always
+-- or deny; `id` the number the engine gave what it asks (M.parse_ask), sent
+-- with the answer when there is one, so that the display can refuse an
+-- answer meant for something it asked before.
+function M.answer_line(which, id)
+  local line = M.DISPLAY_KEYS[which]
+  if not line or which == 'stop' then
+    return nil
+  end
+  if type(id) == 'string' and id:match('^%d+$') then
+    return line:gsub('\r$', '') .. ' ' .. id .. '\r'
+  end
+  return line
+end
+
+-- The answer to a question card (kind `question`), typed on the ask line: a
+-- number of the card's options, or `n` to skip it, as `/answer <n>`; nil for
+-- anything else, which is then pasted as the answer in words.
+function M.question_answer(text)
+  local s = type(text) == 'string' and text:gsub('^%s+', ''):gsub('%s+$', '') or ''
+  if s:match('^[1-9]$') or s == 'n' then
+    return '/answer ' .. s .. '\r'
+  end
+  return nil
+end
 
 -- The display ends at once when it cannot start (not logged in, one runs for
 -- this window already), and a pane that closes at once says nothing. So on
@@ -2454,7 +2505,30 @@ function M.parse_status(text)
       rec[k] = fields[k]
     end
   end
+  -- written by the shell itself on this machine (its process id), or by
+  -- the terminal for what the pane said (via=uservar)
+  if fields.pid and fields.pid:match('^%d+$') and #fields.pid <= 10 then
+    rec.pid = tonumber(fields.pid)
+  end
+  if fields.via and fields.via ~= '' then
+    rec.via = fields.via
+  end
   return rec
+end
+
+-- THE rule for a pane's status record, in one place (S1 of the review: a
+-- user variable is what the pane said, and any program can say it).
+-- `file` is the record in the pane's status file, `alive` whether its
+-- process still runs. A record the local shell wrote itself (a process id,
+-- not `via`) of a shell that still runs is the authority: a user variable
+-- never replaces it, and only it decides anything that matters - what goes
+-- into the command history, the input mark by which LLeMbas places a
+-- command. Returns 'shell' for such a record, else 'pane'.
+function M.status_authority(file, alive)
+  if type(file) == 'table' and type(file.pid) == 'number' and file.via == nil and alive == true then
+    return 'shell'
+  end
+  return 'pane'
 end
 
 -- The record as the terminal writes it to the pane's status file when it
@@ -2598,8 +2672,9 @@ M.messages = {
     .. 'Install it with the command palette entry "LLeMbas: set up (CLI and IDE)",\r\n'
     .. 'or in a shell:  llembas-term-setup',
   setup_missing = 'The set-up program (llembas-term-setup) is not beside this terminal. Install the LLeMbas CLI and LLeMbas IDE by their own installers.',
-  cli_too_old = 'This LLeMbas CLI is too old to work with the terminal: it is %s, and %s or newer is needed.\r\n'
-    .. 'Update it with:  lembas update',
+  cli_too_old = 'This LLeMbas CLI (%s) is too old to work with the terminal: it does not say what it can do.\r\n'
+    .. 'Update it with:  lembas update\r\n\r\n'
+    .. 'Until then, the key that opens the CLI itself works: %s.',
   contract_old = 'This LLeMbas CLI (%s) is from before the terminal was renamed LLeMbas TERM, and does not know it:\r\n'
     .. 'it speaks terminal contract %d, and LLeMbas TERM needs %d.\r\n'
     .. 'Update it with:  lembas update\r\n\r\n'
@@ -2612,8 +2687,6 @@ M.messages = {
   models_missing = 'This LLeMbas CLI (%s) does not list models for the terminal yet.\r\n' .. 'Update it with:  lembas update',
   models_failed = 'The models could not be read from the LLeMbas CLI. Are you logged in?  lembas login',
   ai_off = 'AI is off in this terminal: the LLeMbas keys do nothing. %s turns it on.',
-  ai_now_on = 'AI on',
-  ai_now_off = 'AI off',
   private = 'This pane is private: nothing of it is passed on. The question was sent alone.',
   password = 'The pane is asking for a password: nothing of it is passed on. The question was sent alone.',
   remote = 'LLeMbas works in local panes for now: this pane runs somewhere else.',
@@ -2624,6 +2697,12 @@ M.messages = {
   nothing_waits = 'LLeMbas is not waiting for an answer.',
   answer_first = 'LLeMbas is waiting for an answer: allow or deny first (%s, %s).',
   asks = 'LLeMbas asks: %s  (%s allow, %s deny)',
+  asks_cut = 'LLeMbas asks: %s  (more in the display; %s allow, %s deny)',
+  asks_question = 'LLeMbas asks: %s  (answer on the ask line: a number, n to skip, or words)',
+  answer_on_line = 'LLeMbas asks a question, not for an approval: answer it on the ask line (%s): a number, n to skip, or words.',
+  ask_changed = 'LLeMbas asks something else now: read it, then answer again.',
+  given_back = 'LLeMbas could not start',
+  display_gone = 'LLeMbas ended before it could take the question',
   busy = 'LLeMbas is in the middle of a turn: stop it first, or wait.',
   new_next = 'The next question starts a new conversation.',
   model_set = 'model: %s',
@@ -2634,7 +2713,7 @@ M.messages = {
   -- where a choice was kept: appended to what was said
   kept_here = '  ·  here',
   kept_everywhere = '  ·  everywhere',
-  kept_session = '  ·  until the terminal closes',
+  kept_session = '  ·  until the terminal closes (AI is off: the LLeMbas CLI is not asked to keep it)',
   remember_needs_cli = '  (remembering it needs a newer LLeMbas CLI:  lembas update)',
   remember_failed = '  (it could not be kept: the LLeMbas CLI refused; it holds until the terminal closes)',
   placed = 'Enter runs  ·  edit freely  ·  Ctrl+C dismisses',
@@ -2646,7 +2725,7 @@ M.messages = {
   settings_about = 'What applies in this pane, and where each comes from. A choice made "here" is kept for this directory, '
     .. 'one made "everywhere" for this machine; the directory\'s own wins.',
   history_cleared = 'The command history of this terminal is cleared.',
-  needs_terminal = 'This is drawn by the terminal itself, and this build has no such part.',
+  needs_terminal = 'This needs the terminal window itself; it does nothing here.',
 }
 
 return M

@@ -335,13 +335,16 @@ impl super::TermWindow {
 
         // LLeMbas TERM: a key that no binding took may take the suggestion
         // shown after the cursor (Right, End, Alt+Right); otherwise it goes on
-        // to the pane as always
-        if is_down
-            && only_key_bindings == OnlyKeyBindings::No
-            && crate::llembas::decorate::take_suggestion(pane, keycode, raw_modifiers)
-        {
-            context.invalidate();
-            return true;
+        // to the pane as always, and the suggestion waits for the screen to
+        // show it
+        if is_down && only_key_bindings == OnlyKeyBindings::No {
+            if crate::llembas::decorate::take_suggestion(pane, keycode, raw_modifiers) {
+                context.invalidate();
+                return true;
+            }
+            if !keycode.is_modifier() {
+                crate::llembas::decorate::key_sent(pane);
+            }
         }
 
         if only_key_bindings == OnlyKeyBindings::No {
